@@ -31,6 +31,7 @@
     ];
 
     casks = [
+      "1password"
       "alfred"
       "alt-tab"
       "android-studio"
