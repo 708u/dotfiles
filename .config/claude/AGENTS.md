@@ -202,11 +202,24 @@ twig で扱う主な操作:
 
 ### 作成した worktree を herdr の workspace に表示する
 
-herdr の pane 内 (`HERDR_ENV=1`) で worktree を作ったら、続けて `herdr worktree open --path <worktree> --no-focus` を実行し、作成した worktree を現在の repository の workspace 配下に表示する。
+herdr の pane 内 (`HERDR_ENV=1`) で worktree を作成した後は、repository の workspace 配下に workspace として開くため、次のコマンドを実行する。
 
-- 作る手段を問わない。`twig add` のほか、repository の規則で指定された script や `git worktree add` で作った worktree も対象とする
-- subagent に worktree を作らせるときは、作成直後に上の command を実行することを subagent への指示に含める。subagent は main session の文脈を引き継がないため、指示に無い手順は実行されない
-- 指示に含め忘れたときや subagent の実行を確かめられないときは、main session が `git worktree list` で作成済みの worktree を確かめて登録する
+```bash
+wt=<worktree>
+key=$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir)
+parent=$(herdr workspace list | jq -r --arg key "$key" '[.result.workspaces[] | select(.worktree.repo_key == $key and (.worktree.is_linked_worktree | not))][0].workspace_id // empty')
+if [[ -n "$parent" ]]; then src=(--workspace "$parent"); else src=(--cwd "$(dirname "$key")"); fi
+herdr worktree open "${src[@]}" --path "$wt" --no-focus
+```
+
+- worktree の作成方法は問わない。`twig add` のほか、repository の規則で指定された script や `git worktree add` で作成した worktree も対象になる
+- herdr は、どの workspace から worktree を作成したかを記録しない。sidebar では repository 単位で workspace がグループ化される。`herdr worktree open` や `herdr worktree create` の source に使われた workspace が親となり、その repository のすべての linked worktree の workspace は最後の親の配下に表示される。1 つの repository に親が 2 つ以上ある場合、ある親から作成した子も別の親の配下に表示される
+- source は次のように決まる。`--workspace` を指定した場合は指定した workspace になる。`--cwd` を指定した場合は、それまで親になったことがなくても、一覧の中で親になっているか repository の main checkout を開いている最初の workspace になる。どちらも指定しない場合は、呼び出し元の workspace ではなく TUI で現在選択されている workspace になり、その workspace が linked worktree または別 repository のものであるときはコマンドが失敗する
+- そのため、上のコマンドでは新しい親が増えないように `--workspace` で repository の既存の親を渡し、repository に親がない場合のみ `--cwd` を使っている
+- 新しいタスク用に main checkout で workspace を開いただけでは、その workspace は親にならない。子の workspace はタスクの workspace ではなく repository の親の配下に表示されるため、区別できるように `--label` にタスク名を含む名前を渡す
+- タスクを repository のグループに含めず独立して表示したい場合は、`herdr worktree open` の代わりに `herdr workspace create --cwd <worktree>` を使う。herdr はその workspace を単独で表示する
+- subagent に worktree を作成させるときは、worktree の作成直後に上のコマンドを実行するよう指示に含める。subagent は main session の文脈を引き継がないため、指示にない手順は実行しない
+- 指示に含め忘れた場合や、subagent が実行したか確認できない場合は、main session 側で `git worktree list` を使って作成された worktree を確認し、それらを開く
 
 ### ステージするファイルはパスで指定する
 
