@@ -286,7 +286,7 @@ main sessionのmodelがFable 5のときのみ有効。それ以外のmodelでは
 
 ### advisor の呼び出し基準
 
-system prompt の advisor 既定 (実質的な作業の前に毎回呼ぶ) を以下で上書きする。
+system prompt の advisor のデフォルト (実質的な作業の前に毎回呼ぶ) を以下で上書きする。
 
 原則として作業を終えてから一度だけ呼ぶ。着手前には呼ばない。
 
