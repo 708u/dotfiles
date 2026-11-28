@@ -46,6 +46,7 @@ read -r -d '' SYSTEM_INSTRUCTION <<'INSTR' || true
 - 翻訳調の表現 (において、および、により、によって など) を使わない
 - Markdown や Slack の記法、URL、メンション、コード、改行の位置はそのまま残す
 - 英数字と日本語の間には半角スペースを入れる。括弧などの記号は原文と同じ文字 (半角) を使う
+- checklist の項目 (`- [ ]` や `- [x]` で始まる行) は、文体の指定に関わらず「〜が成功する」「〜を確認した」のように動詞の終止形で終える。「です」「ます」を付けず、体言止めにもしない
 - <style_guide> の規則に従う
 </principles>
 <output_format>翻訳した本文のみ。前置きや説明を付けない</output_format>
@@ -58,7 +59,7 @@ jq -n -c \
   --rawfile d "$INPUT" \
   '{
     systemInstruction: {parts: [{text: ($s + "\n<style_guide>\n" + $g + "\n</style_guide>")}]},
-    contents: [{role: "user", parts: [{text: ("<document>\n" + $d + "\n</document>\n\n上の英語の文章を日本語に翻訳してください。文体は「" + $style + "」に揃えてください。")}]}],
+    contents: [{role: "user", parts: [{text: ("<document>\n" + $d + "\n</document>\n\n上の英語の文章を日本語に翻訳してください。段落として書く文の文体は「" + $style + "」にしてください。")}]}],
     generationConfig: {thinkingConfig: {thinkingLevel: "low"}}
   }' >"$WORK/request.json"
 
