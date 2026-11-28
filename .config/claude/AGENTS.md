@@ -76,7 +76,7 @@
 
 ### textlint による AI 語彙の自動チェック
 
-markdown と HTML への Write / Edit 後、PostToolUse hook が textlint を自動実行する。指摘があれば別の表現に言い換えてから完了とする。指摘が無くなるまで繰り返す。Artifact は publish 前にローカルの .html を経由するため、この hook の対象に含まれる。
+natural-japanese skill の finalize.sh は、最終稿を承認する前に textlint を実行する。textlint で問題が検出された場合は、該当箇所を言い換えて、問題がなくなるまで finalize.sh を再度実行する。
 
 設定と辞書は `~/.claude/textlint/` に置く。実体は dotfiles の `.config/claude/textlint/` にある。
 

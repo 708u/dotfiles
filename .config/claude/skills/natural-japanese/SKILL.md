@@ -49,7 +49,7 @@ API がエラーを返した場合は、エラーの内容をユーザーに伝�
 ~/.claude/skills/natural-japanese/scripts/finalize.sh <英語.txt> <日本語.txt> <最終稿.txt>
 ```
 
-finalize.sh は、日本語ファイルが英語ファイルに対する translate.sh の出力であることを確認し、最終稿を承認済みとして記録する。
+finalize.sh は、日本語ファイルが英語ファイルに対する translate.sh の出力であることを確認し、最終稿を承認済みとして記録する。finalize.sh は最終稿に対して textlint も実行し、textlint で問題が検出されている間は承認しない。指摘された表現を最終稿で言い換えて、finalize.sh を再実行する。
 
 natural-japanese-gate plugin の hook は、承認されていない日本語を含む書き込みや送信をブロックする。対象は git で管理されているファイル (文書は全文、コードはコメントのみ)、commit message、gh で作成する PR や issue の本文、Artifact、MCP を通じた外部サービスへの書き込みである。commit message や PR の本文は、絶対パスのファイルとして渡す。パスに変数を使う場合は、同じコマンド内で代入する。
 

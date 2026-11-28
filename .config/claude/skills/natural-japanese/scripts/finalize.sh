@@ -11,10 +11,14 @@
 #
 # --amend は、誤字や数値を修正した後に、再翻訳なしで承認済みの最終稿を再度承認する。
 # 変更された文字数が AMEND_MAX_CHARS を超える場合は承認しない。
+#
+# 最終稿を記録する前に textlint を実行し、textlint が問題を報告している間は承認しない。
+# 新しく書かれたテキストのみがチェックされるため、出力先ファイルの既存行にある問題は報告されない。
 set -uo pipefail
 
 STORE="${NATURAL_JAPANESE_STORE:-$HOME/.cache/natural-japanese}"
 AMEND_MAX_CHARS=20
+TEXTLINT_CONFIG="$HOME/.claude/textlint/.textlintrc.json"
 
 sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
 
@@ -43,6 +47,19 @@ elif [ "$#" -eq 3 ]; then
 else
   echo "usage: $0 <english> <translated> <final> | --amend <approved-final> <amended>" >&2
   exit 2
+fi
+
+if [ -f "$TEXTLINT_CONFIG" ]; then
+  if ! LINT="$(npm_config_update_notifier=false npx --yes \
+    -p textlint \
+    -p textlint-plugin-html \
+    -p textlint-rule-preset-ai-words-ja \
+    -p @textlint-ja/textlint-rule-preset-ai-writing \
+    textlint -c "$TEXTLINT_CONFIG" "$FINAL" 2>&1)"; then
+    echo "$LINT" >&2
+    echo "textlint の指摘を最終稿で言い換えてから、finalize.sh を再実行してください" >&2
+    exit 1
+  fi
 fi
 
 mkdir -p "$STORE/approved"
