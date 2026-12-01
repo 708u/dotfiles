@@ -154,6 +154,11 @@ claude plugin install open-url@open-url
 claude plugin marketplace add \
   ./.config/claude/plugins/natural-japanese-gate
 claude plugin install natural-japanese-gate@natural-japanese-gate
+
+# Claude が書き込みまたは編集する各ファイルを、ファイルタイプに応じたフォーマッターでフォーマットする。
+claude plugin marketplace add \
+  ./.config/claude/plugins/format-on-edit
+claude plugin install format-on-edit@format-on-edit
 ```
 
 ## 708uServer (手動セットアップ)

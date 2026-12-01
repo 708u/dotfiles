@@ -1,0 +1,15 @@
+{
+  "name": "format-on-edit",
+  "owner": {
+    "name": "708u",
+    "url": "https://github.com/708u"
+  },
+  "plugins": [
+    {
+      "name": "format-on-edit",
+      "source": "./",
+      "description": "Claude が書き込みまたは編集する各ファイルを、ファイルタイプに応じたフォーマッターでフォーマットする。",
+      "version": "0.1.0"
+    }
+  ]
+}
