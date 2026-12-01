@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "jq --raw-output0 '.tool_input.file_path | select(startswith(\"/\") and (endswith(\".js\") or endswith(\".ts\") or endswith(\".jsx\") or endswith(\".tsx\")))' | xargs -0 -r npx prettier --write"
+            "command": "jq --raw-output0 '.tool_input.file_path | select(startswith(\"/\") and (endswith(\".js\") or endswith(\".ts\") or endswith(\".jsx\") or endswith(\".tsx\")))' | xargs -0 -r npx --no-install prettier --write"
           },
           {
             "type": "command",
