@@ -58,6 +58,9 @@ in
     "yazi/plugins/send-to-agent.yazi" = {
       source = mkSymlink ".config/yazi/plugins/send-to-agent.yazi";
     };
+    "markdownlint/config.jsonc" = {
+      source = mkSymlink ".config/markdownlint/config.jsonc";
+    };
     "glow/ayu-mirage.json" = {
       source = mkSymlink ".config/glow/ayu-mirage.json";
     };

@@ -9,6 +9,9 @@ let
     # 更新時刻が 1970 年に揃う nix store の fixture ではこの test が失敗する
     checkFlags = [ "--skip=provider::tests::open_finds_every_file_of_a_fixture_session" ];
   };
+  markdownlint-cli2 = pkgs.writeShellScriptBin "markdownlint-cli2" ''
+    exec ${pkgs.markdownlint-cli2}/bin/markdownlint-cli2 --config "$HOME/.config/markdownlint/config.jsonc" "$@"
+  '';
 in
 {
   home.packages = with pkgs; [
@@ -53,6 +56,7 @@ in
     lazydocker
     lsd
     macism
+    markdownlint-cli2
     mutagen
     mutagen-compose
     mysql84
