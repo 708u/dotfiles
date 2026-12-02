@@ -2,7 +2,7 @@
 # worktree を作成し、herdr の workspace で Claude Code を起動して prompt を送る。
 # 結果は status=... の 1 行で出力し、失敗時のみ画面の末尾を続けて出力する。
 #
-# usage: spawn.sh [--pre-run <command>] [--source <branch>] [--machine <label>] <branch> <prompt-file>
+# usage: spawn.sh [--pre-run <command>] [--source <branch>] [--machine <label>] [--priority <P1|P2|P3>] <branch> <prompt-file>
 #
 # --machine を指定すると、herdr machine に保存したマシンへ SSH で script と prompt を転送し、
 # remote の同じパスにある repository でこの script を実行する。
@@ -12,12 +12,14 @@ set -euo pipefail
 pre_run=""
 source_branch=""
 machine=""
+priority="P2"
 remote_base=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --pre-run) pre_run="$2"; shift 2 ;;
     --source) source_branch="$2"; shift 2 ;;
     --machine) machine="$2"; shift 2 ;;
+    --priority) priority="$2"; shift 2 ;;
     --remote-base) remote_base="$2"; shift 2 ;;
     *) break ;;
   esac
@@ -29,6 +31,14 @@ if [[ $# -ne 2 ]]; then
 fi
 branch="$1"
 prompt_file="$2"
+
+case "$priority" in
+  P1 | P2 | P3) ;;
+  *)
+    echo "status=error reason=invalid_priority priority=$priority"
+    exit 1
+    ;;
+esac
 
 if [[ ! -s "$prompt_file" ]]; then
   echo "status=error reason=prompt_file_not_found path=$prompt_file"
@@ -57,15 +67,20 @@ if [[ -n "$machine" ]]; then
   base="${source_branch:-$(git symbolic-ref --short refs/remotes/origin/HEAD | sed 's|^origin/||')}"
   summary="machine=$machine"
 
-  # remote の dotfiles が古くても手元と同じ処理になるよう、script 自体も転送する
+  # remote の dotfiles が古くても手元と同じ処理になるよう、script 自体と set-priority.sh も転送する
   bundle=$(mktemp -d)
   cp "$0" "$bundle/spawn.sh"
   cp "$prompt_file" "$bundle/prompt.txt"
-  remote_dir=$(tar -C "$bundle" -cf - spawn.sh prompt.txt |
+  files=(spawn.sh prompt.txt)
+  if [[ -f ~/.config/herdr/set-priority.sh ]]; then
+    cp ~/.config/herdr/set-priority.sh "$bundle/set-priority.sh"
+    files+=(set-priority.sh)
+  fi
+  remote_dir=$(tar -C "$bundle" -cf - "${files[@]}" |
     ssh -o BatchMode=yes "$target" 'd=$(mktemp -d); tar -xf - -C "$d"; echo "$d"')
   rm -rf "$bundle"
 
-  args=(--remote-base "$base")
+  args=(--remote-base "$base" --priority "$priority")
   [[ -n "$pre_run" ]] && args+=(--pre-run "$pre_run")
   args+=("$branch" "$remote_dir/prompt.txt")
   # remote の shell の設定で cd が一覧などを出力しても status 行に混ざらないよう捨てる
@@ -113,6 +128,16 @@ workspace_json=$(herdr workspace create --cwd "$worktree" --label "$label" --no-
 workspace=$(jq -r '.result.workspace.workspace_id' <<<"$workspace_json")
 pane=$(jq -r '.result.root_pane.pane_id' <<<"$workspace_json")
 summary="worktree=$worktree workspace=$workspace pane=$pane"
+
+# この script の隣に転送された set-priority.sh があれば、それを使う
+set_priority="$(dirname "$0")/set-priority.sh"
+[[ -x "$set_priority" ]] || set_priority=~/.config/herdr/set-priority.sh
+# Claude Code の起動のほうが優先度の設定より重要なため、ここで失敗しても script は止めない
+if "$set_priority" "$priority" "$workspace" >/dev/null 2>&1; then
+  summary="$summary priority=$priority"
+else
+  summary="$summary priority=failed"
+fi
 
 if [[ -n "$pre_run" ]]; then
   # 入力した command 行も画面に残るため、目印は数字が続く形で照合する
