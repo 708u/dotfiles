@@ -186,11 +186,18 @@ label=$(basename "$dir")
 out=$(herdr_at "$machine" workspace create --cwd "$dir" --label "$label" --focus) || exit 1
 workspace=$(jq -r '.result.workspace.workspace_id' <<<"$out")
 pane=$(jq -r '.result.root_pane.pane_id' <<<"$out")
+set_priority="$(dirname "$(readlink -f "$0")")/set-priority.sh"
 if [[ -z $machine ]]; then
-  "$(dirname "$(readlink -f "$0")")/set-priority.sh" "$priority" "$workspace"
+  "$set_priority" "$priority" "$workspace"
 else
-  # set-priority.sh はこのマシンの herdr server の socket 経由で workspace を並び替えるため、別の machine では優先度のみを設定し、workspace は並び替えない。
-  herdr_at "$machine" workspace report-metadata "$workspace" --source manual-priority --token "priority=$priority" >/dev/null
+  # set-priority.sh は実行したマシンの herdr server の socket 経由で workspace を並び替えるため、workspace を作った machine で実行する。
+  # その machine の dotfiles に無くても動くよう、標準入力で渡す。
+  target=$(machine_target "$machine")
+  if ! ssh -o BatchMode=yes -o ConnectTimeout=5 "$target" "exec bash -s -- $(printf '%q ' "$priority" "$workspace")" \
+    <"$set_priority" >/dev/null 2>&1; then
+    # SSH で接続できない場合は、優先度のみを設定する。
+    herdr_at "$machine" workspace report-metadata "$workspace" --source manual-priority --token "priority=$priority" >/dev/null
+  fi
 fi
 # c は claude に展開される abbr である。シェルの起動前に送信されても、入力内容のまま残り、プロンプトが表示された後に展開される。
 herdr_at "$machine" pane run "$pane" c >/dev/null || exit 1
