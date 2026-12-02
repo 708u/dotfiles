@@ -2,6 +2,7 @@
 # 現在のディレクトリか ghq で管理している repository を選んで、新しい workspace を作る。
 # 作成先は表示中の machine (この script を実行している herdr server) を既定とし、
 # tab で herdr machine に保存した machine へ順に切り替える。
+# shift-tab で新しい workspace の優先度を P2、P1、P3 の順に切り替える。
 #
 # 既存の workspace への移動は workspace picker と goto に任せ、ここでは常に新しく作る。
 # 別の machine に作ったときは client の表示を移せないため、作成したことを通知する。
@@ -9,9 +10,11 @@
 # usage: open-workspace.sh
 #        open-workspace.sh list <state-file>   fzf の候補を出力する
 #        open-workspace.sh next <state-file>   作成先を次の machine に進める
-#        open-workspace.sh prompt <state-file> fzf の prompt を出力する
+#        open-workspace.sh next-priority <priority-file> 新しい workspace の優先度を次に進める
+#        open-workspace.sh prompt <state-file> <priority-file> fzf の prompt を出力する
 #
 # state-file には作成先の machine の label を 1 行で保存する。空は表示中の machine を表す。
+# priority-file には新しい workspace の優先度を 1 行で保存する。
 set -uo pipefail
 
 herdr_bin=${HERDR_BIN_PATH:-herdr}
@@ -118,12 +121,29 @@ next() {
   : >"$state"
 }
 
+next_priority() {
+  local current
+  current=$(cat "$1")
+  case "$current" in
+    P2) echo P1 ;;
+    P1) echo P3 ;;
+    *) echo P2 ;;
+  esac >"$1"
+}
+
 # 表示中の machine には herdr machine の label が無く、Local と呼ぶと server で実行したときに
 # 手元のマシンと紛らわしいため、hostname で示す。
 prompt() {
-  local machine
+  local machine priority color
   machine=$(cat "$1")
-  printf '%s workspace> ' "${machine:-$(hostname -s)}"
+  priority=$(cat "$2")
+  # NOTE: 色は config.toml の $priority の rules と揃える。
+  case "$priority" in
+    P1) color='224;108;117' ;;
+    P2) color='229;192;123' ;;
+    P3) color='152;195;121' ;;
+  esac
+  printf '%s \e[1;38;2;%sm%s\e[0m workspace> ' "${machine:-$(hostname -s)}" "$color" "$priority"
 }
 
 cwd=${HERDR_ACTIVE_PANE_CWD:-$PWD}
@@ -131,31 +151,43 @@ cwd=${HERDR_ACTIVE_PANE_CWD:-$PWD}
 case "${1:-}" in
   list) list "$(cat "$2")"; exit ;;
   next) next "$2"; exit ;;
-  prompt) prompt "$2"; exit ;;
+  next-priority) next_priority "$2"; exit ;;
+  prompt) prompt "$2" "$3"; exit ;;
 esac
 
 state=$(mktemp)
-trap 'rm -f "$state"' EXIT
+priority_state=$(mktemp)
+echo P2 >"$priority_state"
+trap 'rm -f "$state" "$priority_state"' EXIT
 self=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 
 while :; do
   # 接続できない行を選んだときは、選んでいた machine の候補を出し直す。
   machine=$(cat "$state")
-  out=$(list "$machine" | fzf --prompt "$(prompt "$state")" --delimiter '\t' --with-nth 3 --tiebreak index \
-    --bind "tab:execute-silent('$self' next '$state')+reload('$self' list '$state')+transform-prompt('$self' prompt '$state')" \
-    --header 'enter: 新しく作る / tab: 作成先の machine を切り替える') || exit 0
+  out=$(list "$machine" | fzf --prompt "$(prompt "$state" "$priority_state")" --delimiter '\t' --with-nth 3 --tiebreak index \
+    --bind "tab:execute-silent('$self' next '$state')+reload('$self' list '$state')+transform-prompt('$self' prompt '$state' '$priority_state')" \
+    --bind "shift-tab:execute-silent('$self' next-priority '$priority_state')+transform-prompt('$self' prompt '$state' '$priority_state')" \
+    --header 'enter: 新しく作る / tab: 作成先の machine を切り替える / shift-tab: 優先度を切り替える') || exit 0
   machine=$(cat "$state")
   kind=$(cut -f1 <<<"$out")
   dir=$(cut -f2 <<<"$out")
   [[ $kind == error ]] || break
 done
+priority=$(cat "$priority_state")
 # 以降は exec で終わり EXIT の trap が実行されないため、ここで消す。
-rm -f "$state"
+rm -f "$state" "$priority_state"
 [[ -n $dir ]] || exit 0
 label=$(basename "$dir")
 
 out=$(herdr_at "$machine" workspace create --cwd "$dir" --label "$label" --focus) || exit 1
+workspace=$(jq -r '.result.workspace.workspace_id' <<<"$out")
 pane=$(jq -r '.result.root_pane.pane_id' <<<"$out")
+if [[ -z $machine ]]; then
+  "$(dirname "$(readlink -f "$0")")/set-priority.sh" "$priority" "$workspace"
+else
+  # set-priority.sh はこのマシンの herdr server の socket 経由で workspace を並び替えるため、別の machine では優先度のみを設定し、workspace は並び替えない。
+  herdr_at "$machine" workspace report-metadata "$workspace" --source manual-priority --token "priority=$priority" >/dev/null
+fi
 # c は claude に展開される abbr である。シェルの起動前に送信されても、入力内容のまま残り、プロンプトが表示された後に展開される。
 herdr_at "$machine" pane run "$pane" c >/dev/null || exit 1
 [[ -n $machine ]] || exit 0
