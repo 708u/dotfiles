@@ -50,12 +50,19 @@ else
 fi
 
 if [ -f "$TEXTLINT_CONFIG" ]; then
-  if ! LINT="$(npm_config_update_notifier=false npx --yes \
-    -p textlint \
-    -p textlint-plugin-html \
-    -p textlint-rule-preset-ai-words-ja \
-    -p @textlint-ja/textlint-rule-preset-ai-writing \
-    textlint -c "$TEXTLINT_CONFIG" "$FINAL" 2>&1)"; then
+  # セキュリティプロキシが最近公開されたバージョンをブロックしている場合、npx はブロックされた最新バージョンを取得しようとして失敗する。
+  # PATH 上にインストール済みの textlint がある場合はそれを使用し、存在しない場合のみ npx にフォールバックする。
+  if command -v textlint >/dev/null 2>&1; then
+    TEXTLINT=(textlint)
+  else
+    TEXTLINT=(npm_config_update_notifier=false npx --yes
+      -p textlint
+      -p textlint-plugin-html
+      -p textlint-rule-preset-ai-words-ja
+      -p @textlint-ja/textlint-rule-preset-ai-writing
+      textlint)
+  fi
+  if ! LINT="$(env "${TEXTLINT[@]}" -c "$TEXTLINT_CONFIG" "$FINAL" 2>&1)"; then
     echo "$LINT" >&2
     echo "textlint の指摘を最終稿で言い換えてから、finalize.sh を再実行してください" >&2
     exit 1
