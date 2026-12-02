@@ -2,7 +2,7 @@
 # 現在のディレクトリか ghq で管理している repository を選んで、新しい workspace を作る。
 # 作成先は表示中の machine (この script を実行している herdr server) を既定とし、
 # tab で herdr machine に保存した machine へ順に切り替える。
-# shift-tab で新しい workspace の優先度を P2、P1、P3 の順に切り替える。
+# ← と → を使って、新しい workspace の優先度を P1 から P3 の間で選択する。
 #
 # 既存の workspace への移動は workspace picker と goto に任せ、ここでは常に新しく作る。
 # 別の machine に作ったときは client の表示を移せないため、作成したことを通知する。
@@ -10,7 +10,7 @@
 # usage: open-workspace.sh
 #        open-workspace.sh list <state-file>   fzf の候補を出力する
 #        open-workspace.sh next <state-file>   作成先を次の machine に進める
-#        open-workspace.sh next-priority <priority-file> 新しい workspace の優先度を次に進める
+#        open-workspace.sh move-priority <priority-file> <-1|1> 新しい workspace の優先度の数値を 1 増減する
 #        open-workspace.sh prompt <state-file> <priority-file> fzf の prompt を出力する
 #
 # state-file には作成先の machine の label を 1 行で保存する。空は表示中の machine を表す。
@@ -125,29 +125,32 @@ next() {
   : >"$state"
 }
 
-next_priority() {
-  local current
-  current=$(cat "$1")
-  case "$current" in
-    P2) echo P1 ;;
-    P1) echo P3 ;;
-    *) echo P2 ;;
-  esac >"$1"
+move_priority() {
+  local n
+  n=$(sed 's/^P//' "$1")
+  echo "P$(( (n - 1 + $2 + 3) % 3 + 1 ))" >"$1"
 }
 
 # 表示中の machine には herdr machine の label が無く、Local と呼ぶと server で実行したときに
 # 手元のマシンと紛らわしいため、hostname で示す。
 prompt() {
-  local machine priority color
+  local machine priority p color choices=""
   machine=$(cat "$1")
   priority=$(cat "$2")
-  # NOTE: 色は config.toml の $priority の rules と揃える。
-  case "$priority" in
-    P1) color='224;108;117' ;;
-    P2) color='229;192;123' ;;
-    P3) color='152;195;121' ;;
-  esac
-  printf '%s \e[1;38;2;%sm%s\e[0m workspace> ' "${machine:-$(hostname -s)}" "$color" "$priority"
+  for p in P1 P2 P3; do
+    if [[ $p == "$priority" ]]; then
+      # NOTE: 色は config.toml の $priority の rules と揃える。
+      case "$p" in
+        P1) color='224;108;117' ;;
+        P2) color='229;192;123' ;;
+        P3) color='152;195;121' ;;
+      esac
+      choices+="\e[1;38;2;${color}m${p}\e[0m "
+    else
+      choices+="\e[2m${p}\e[0m "
+    fi
+  done
+  printf "%s ${choices}workspace> " "${machine:-$(hostname -s)}"
 }
 
 cwd=${HERDR_ACTIVE_PANE_CWD:-$PWD}
@@ -155,7 +158,7 @@ cwd=${HERDR_ACTIVE_PANE_CWD:-$PWD}
 case "${1:-}" in
   list) list "$(cat "$2")"; exit ;;
   next) next "$2"; exit ;;
-  next-priority) next_priority "$2"; exit ;;
+  move-priority) move_priority "$2" "$3"; exit ;;
   prompt) prompt "$2" "$3"; exit ;;
 esac
 
@@ -170,8 +173,9 @@ while :; do
   machine=$(cat "$state")
   out=$(list "$machine" | fzf --prompt "$(prompt "$state" "$priority_state")" --delimiter '\t' --with-nth 3 --tiebreak index \
     --bind "tab:execute-silent('$self' next '$state')+reload('$self' list '$state')+transform-prompt('$self' prompt '$state' '$priority_state')" \
-    --bind "shift-tab:execute-silent('$self' next-priority '$priority_state')+transform-prompt('$self' prompt '$state' '$priority_state')" \
-    --header 'enter: 新しく作る / tab: 作成先の machine を切り替える / shift-tab: 優先度を切り替える') || exit 0
+    --bind "left:execute-silent('$self' move-priority '$priority_state' -1)+transform-prompt('$self' prompt '$state' '$priority_state')" \
+    --bind "right:execute-silent('$self' move-priority '$priority_state' 1)+transform-prompt('$self' prompt '$state' '$priority_state')" \
+    --header 'enter: 新しく作る / tab: 作成先の machine を切り替える / ←→: 優先度を選択する') || exit 0
   machine=$(cat "$state")
   kind=$(cut -f1 <<<"$out")
   dir=$(cut -f2 <<<"$out")
