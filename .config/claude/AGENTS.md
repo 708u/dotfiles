@@ -215,7 +215,7 @@ herdr worktree open "${src[@]}" --path "$wt" --label "$label" --no-focus
 
 - `herdr worktree open` は、その worktree 内の新しい shell を root pane とする workspace を作成し、呼び出し元の pane は移動しない。自身の session でその worktree の作業を続ける場合は、workspace を開かない。開くと、使われない shell だけを含む workspace が repository の親の配下に残ってしまう。これは subagent が作成した worktree にも当てはまる。subagent は main session の pane 内で実行されるためである
 - worktree の作成方法は問わない。`twig add` のほか、repository の規則で指定された script や `git worktree add` で作成した worktree も対象になる
-- herdr は、どの workspace から worktree を作成したかを記録しない。sidebar では repository 単位で workspace がグループ化される。`herdr worktree open` や `herdr worktree create` の source に使われた workspace が親となり、その repository のすべての linked worktree の workspace は最後の親の配下に表示される。1 つの repository に親が 2 つ以上ある場合、ある親から作成した子も別の親の配下に表示される
+- herdr は、worktree がどの workspace から作成されたかを記録しない。main checkout の workspace は、`herdr worktree open` または `herdr worktree create` の source として使用されると、repository のグループに参加して親になる。sidebar には、各グループがグループの最初の workspace の位置に 1 つのブロックとして表示される。具体的には、すべての親が workspace 順に表示され、その後にすべての linked worktree の workspace がインデントされて表示される。そのため、repository に 2 つ以上の親がある場合、どの親から作成されたかに関係なく、すべての子が最後の親の下に表示される
 - source は次のように決まる。`--workspace` を指定した場合は指定した workspace になる。`--cwd` を指定した場合は、それまで親になったことがなくても、一覧の中で親になっているか repository の main checkout を開いている最初の workspace になる。どちらも指定しない場合は、呼び出し元の workspace ではなく TUI で現在選択されている workspace になり、その workspace が linked worktree または別 repository のものであるときはコマンドが失敗する
 - そのため、上のコマンドでは新しい親が増えないように `--workspace` で repository の既存の親を渡し、repository に親がない場合のみ `--cwd` を使っている
 - 新しいタスク用に main checkout で workspace を開いただけでは、その workspace は親にならない。子の workspace はタスクの workspace ではなく repository の親の配下に表示されるため、区別できるように `--label` にタスク名を含む名前を渡す
