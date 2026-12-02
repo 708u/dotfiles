@@ -31,6 +31,10 @@ herdr_at() {
   fi
 }
 
+machine_target() {
+  "$herdr_bin" machine list --json | jq -r --arg m "$1" '.[] | select(.label == $m) | .target' | head -1
+}
+
 machines() {
   "$herdr_bin" machine list --json | jq -r '.[] | select(.enabled) | .label'
 }
@@ -50,7 +54,7 @@ repos() {
     ghq_root=$2 sh -c "$repos_script"
     return
   fi
-  target=$("$herdr_bin" machine list --json | jq -r --arg m "$machine" '.[] | select(.label == $m) | .target' | head -1)
+  target=$(machine_target "$machine")
   [[ -n $target ]] || return 1
   # remote の login shell が zsh だと、glob に一致するものが無いときにエラーになるため、sh に標準入力で渡す。
   # remote の shell の設定によって端末の制御文字が出力に混ざるため、先頭で改行して
