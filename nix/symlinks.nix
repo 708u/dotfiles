@@ -47,6 +47,9 @@ in
     "herdr/open-workspace.sh" = {
       source = mkSymlink ".config/herdr/open-workspace.sh";
     };
+    "herdr/set-priority.sh" = {
+      source = mkSymlink ".config/herdr/set-priority.sh";
+    };
     # ~/.config/yazi/plugins には home-manager が plugin を配置するため、
     # ~/.config/yazi をディレクトリごとリンクせず、設定ファイルと自作の plugin ごとに symlink にする
     "yazi/keymap.toml" = {
