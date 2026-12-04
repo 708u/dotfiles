@@ -42,6 +42,7 @@ nix/
                     # sessionVariables, sessionPath
   symlinks.nix      # mkOutOfStoreSymlink で .config/, .claude/
   server.nix        # 708uServer 専用の設定
+  private-stub/     # private input 用の空のスタブ
 zsh/                # Zinit 経由で source されるシェル設定
 ```
 
@@ -57,6 +58,17 @@ zsh/                # Zinit 経由で source されるシェル設定
 
 ホスト固有の設定は `server.nix` のようなホスト専用の module に記述する。
 list 型のオプション (`homebrew.brews` など) は共通の module と連結される。
+
+### 公開しない設定
+
+この公開リポジトリに置けない設定は、別リポジトリの nix-darwin モジュールに書く。
+`flake.nix` の `private` input は空のスタブ (`nix/private-stub/`) を指している。
+環境変数 `DOTFILES_PRIVATE_FLAKE` が設定されている場合のみ、`make apply` は `--override-input` で input をその flake に置き換え、ロックファイルには書き込まない。
+
+- 置き換え先の flake は `darwinModules.default` を出力する
+- 環境変数は各マシンの `zsh/.local.zsh` に設定する。設定されていないシェルで `make apply` を実行すると、スタブが適用されて private の設定が削除される
+- 置き換え先の flake でコミット済みの内容のみが適用される
+- このリポジトリのファイルやコミットメッセージに、置き換え先の flake の場所や名前を書かない
 
 ### パッケージ管理の使い分け
 
