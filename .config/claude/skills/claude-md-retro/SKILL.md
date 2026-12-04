@@ -48,7 +48,7 @@ memory ディレクトリの `claude-md-retro-ledger.md` を読む。ディレ�
 
 ## フェーズ 1: CLAUDE.md 自己批評
 
-main session で実施する。対象は global (`.config/claude/CLAUDE.md`) と
+main session で実施する。対象は global (`.config/claude/GLOBAL_AGENTS.md`) と
 project の CLAUDE.md。次のチェックリストで欠陥を洗い出す。
 
 - 見出しの重複、同一文の二重掲載 (MD024 違反)

@@ -78,6 +78,10 @@ list 型のオプション (`homebrew.brews` など) は共通の module と連�
 nix store 経由の二段階 symlink を作成する。
 リンク先は dotfiles リポジトリ内のファイル。
 
+### global の規則
+
+`.config/claude/GLOBAL_AGENTS.md` には、すべてのリポジトリに適用される global の規則が含まれている。このリポジトリ用の規則は含まれていない。`symlinks.nix` は、これを Claude Code 用に `~/.claude/CLAUDE.md`、Codex 用に `~/.codex/AGENTS.md` として配置する。
+
 ### Claude Code の skill
 
 `~/.claude/skills` はディレクトリごとリンクせず、
