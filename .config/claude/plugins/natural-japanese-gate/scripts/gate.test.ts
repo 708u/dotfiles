@@ -379,6 +379,26 @@ describe("Artifact と MCP", () => {
     expect(send("B")).toBe("allow");
   });
 
+  test("リンク先のない承認済みのファイルがあっても、他の承認済みの文を通す", () => {
+    approve("a.txt", "候補者の一覧を新しく作る\n");
+    symlinkSync(join(root, "missing"), join(store, "approved", "broken.txt"));
+    expect(
+      decide("mcp__claude_ai_Slack__slack_send_message", {
+        text: "候補者の一覧を新しく作る",
+      }),
+    ).toBe("allow");
+  });
+
+  test("再試行の記録にリンク先のないファイルがあっても、未承認の文はブロックする", () => {
+    mkdirSync(join(store, "denied"));
+    symlinkSync(join(root, "missing"), join(store, "denied", "broken"));
+    expect(
+      decide("mcp__claude_ai_Slack__slack_send_message", {
+        text: "候補者の一覧を新しく作る",
+      }),
+    ).toBe("deny");
+  });
+
   test("書き込み用の MCP の未承認の文はブロックする", () => {
     expect(
       decide("mcp__claude_ai_Asana__create_tasks", {

@@ -383,15 +383,21 @@ function readText(path: string): string {
   }
 }
 
+function modifiedAt(path: string): number | undefined {
+  try {
+    const stat = statSync(path);
+    return stat.isFile() ? stat.mtimeMs : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function readApproved(dir: string): string {
   const limit = Date.now() - RETENTION_DAYS * 24 * 60 * 60 * 1000;
   try {
     return readdirSync(dir)
       .map((name) => join(dir, name))
-      .filter((path) => {
-        const stat = statSync(path);
-        return stat.isFile() && stat.mtimeMs > limit;
-      })
+      .filter((path) => (modifiedAt(path) ?? 0) > limit)
       .map(readText)
       .join("\n");
   } catch {
@@ -533,14 +539,15 @@ export function run(raw: string, store: string): HookOutput | undefined {
         .digest("hex"),
     );
     const expiry = Date.now() - RETRY_MINUTES * 60 * 1000;
-    if (existsSync(marker) && statSync(marker).mtimeMs > expiry) {
+    if ((modifiedAt(marker) ?? 0) > expiry) {
       rmSync(marker, { force: true });
       return;
     }
     mkdirSync(denied, { recursive: true });
     for (const name of readdirSync(denied)) {
-      if (statSync(join(denied, name)).mtimeMs <= expiry)
-        rmSync(join(denied, name), { force: true });
+      const path = join(denied, name);
+      if ((modifiedAt(path) ?? Infinity) <= expiry)
+        rmSync(path, { force: true });
     }
     writeFileSync(marker, "");
   }
