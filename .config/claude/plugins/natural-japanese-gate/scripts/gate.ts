@@ -4,7 +4,7 @@
 // natural-japanese と同様に、人に届くテキストと、リポジトリ内のドキュメントやコメントのみを対象とする。
 // - Write / Edit / MultiEdit: git で管理されているファイル。ドキュメントは全文、コードはコメントのみ
 // - Bash: git commit、tag、merge、notes のメッセージ、gh を使った pr / issue / release の作成、編集、コメント、gh api の引数
-// - Artifact: 公開される HTML
+// - Artifact: 公開される HTML とそのタイトル・説明、Artifact へのコメントに対する返信
 // - MCP: 書き込みを示す名前のツールの引数
 //
 // hook のバグによってすべての作業が止まらないよう、チェック自体が失敗したときはブロックしない。
@@ -36,6 +36,12 @@ type ToolInput = Edit & {
   edits?: Edit[];
   command?: string;
   action?: string;
+  text?: string;
+  title?: string;
+  description?: string;
+  label?: string;
+  root?: string;
+  files?: unknown;
 };
 
 type HookInput = {
@@ -354,6 +360,20 @@ export function editedLines(input: ToolInput, existing: string): string {
   return lines.join("\n");
 }
 
+function artifactFiles(input: ToolInput, cwd: string): string[] {
+  const base = resolve(cwd, input.root ?? "");
+  const files = input.files;
+  const sources = Array.isArray(files)
+    ? files.map((f) => f?.path)
+    : files && typeof files === "object"
+      ? Object.values(files).map((v) => (typeof v === "string" ? v : v?.from))
+      : [];
+  return sources
+    .filter((s): s is string => typeof s === "string")
+    .map((s) => resolve(base, s))
+    .filter((path) => modeForPath(path) === "text");
+}
+
 function modeForPath(path: string): Mode {
   return /\.(md|mdx|markdown|txt|rst|adoc|html|htm)$/.test(path)
     ? "text"
@@ -527,10 +547,21 @@ export function run(raw: string, store: string): HookOutput | undefined {
     // sed スクリプトや変数代入がテキストとして扱われないよう、コマンド全体ではなくメッセージ引数とヒアドキュメントのみをチェックする。
     check("text", texts.join("\n"));
   } else if (tool === "Artifact") {
-    const file = input.file_path;
-    if ((input.action ?? "publish") !== "publish" || !file || !existsSync(file))
-      return;
-    check(modeForPath(file), readText(file));
+    if ((input.action ?? "publish") !== "publish") return;
+    check(
+      "text",
+      [input.title, input.description, input.label].filter(Boolean).join("\n"),
+    );
+    if (input.file_path) {
+      const file = resolve(cwd, input.file_path);
+      if (existsSync(file)) check(modeForPath(file), readText(file));
+    }
+    for (const file of artifactFiles(input, cwd)) {
+      if (existsSync(file)) check("text", readText(file));
+    }
+  } else if (tool === "ArtifactComments") {
+    if (input.action !== "reply") return;
+    check("text", input.text ?? "");
   } else if (tool.startsWith("mcp__")) {
     if (!isMcpWrite(tool)) return;
     check("text", strings(input).join("\n"));

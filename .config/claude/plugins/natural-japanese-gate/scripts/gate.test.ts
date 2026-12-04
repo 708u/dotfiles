@@ -461,6 +461,39 @@ describe("Artifact と MCP", () => {
     ).toBe("allow");
   });
 
+  test("Artifact のタイトルと追加のファイルの未承認の文はブロックする", () => {
+    writeFileSync(join(root, "page.html"), "<p>ご指摘の箇所を直しました</p>\n");
+    approve("page.txt", "ご指摘の箇所を直しました\n");
+    expect(
+      decide("Artifact", {
+        file_path: join(root, "page.html"),
+        title: "新しいページの説明を書く",
+      }),
+    ).toBe("deny");
+    writeFileSync(join(root, "about.html"), "<p>本文を新しく書く</p>\n");
+    expect(
+      decide("Artifact", {
+        file_path: join(root, "page.html"),
+        files: { "about.html": "about.html" },
+        root,
+      }),
+    ).toBe("deny");
+    expect(
+      decide("Artifact", {
+        file_path: join(root, "page.html"),
+        files: [{ path: "about.html" }],
+        root,
+      }),
+    ).toBe("deny");
+  });
+
+  test("Artifact のコメントへの未承認の返信はブロックする", () => {
+    expect(
+      decide("ArtifactComments", { action: "reply", text: "本文を新しく書く" }),
+    ).toBe("deny");
+    expect(decide("ArtifactComments", { action: "read" })).toBe("allow");
+  });
+
   test("Artifact の未承認の文はブロックする", () => {
     writeFileSync(
       join(root, "page.html"),
