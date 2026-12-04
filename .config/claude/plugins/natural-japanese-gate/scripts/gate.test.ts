@@ -183,6 +183,18 @@ describe("Bash", () => {
     ],
     ["release --notes", 'gh release create v1 --notes "新しい処理を加える"'],
     ["release -n", 'gh release create v1 -n "新しい処理を加える"'],
+    [
+      "git -c の後の commit",
+      'git -c user.name=x commit -m "新しい処理を加える"',
+    ],
+    ["git tag", 'git tag -a v1 -m "新しい処理を加える"'],
+    ["git merge", 'git merge --no-ff x -m "新しい処理を加える"'],
+    [
+      "gh api",
+      'gh api repos/o/r/issues/1/comments -f body="新しい処理を加える"',
+    ],
+    ["gh pr merge", 'gh pr merge 1 --squash --body "新しい処理を加える"'],
+    ["gh pr close", 'gh pr close 1 --comment "新しい処理を加える"'],
     ["値を取らない -n の後の -m", 'git commit -n -m "新しい処理を加える"'],
     [
       "値を取らない -f の後の -t",

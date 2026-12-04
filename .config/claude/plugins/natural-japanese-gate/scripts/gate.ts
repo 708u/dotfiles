@@ -3,7 +3,7 @@
 //
 // natural-japanese と同様に、人に届くテキストと、リポジトリ内のドキュメントやコメントのみを対象とする。
 // - Write / Edit / MultiEdit: git で管理されているファイル。ドキュメントは全文、コードはコメントのみ
-// - Bash: git commit や、gh を使った pr / issue / release の作成・編集・コメント
+// - Bash: git commit、tag、merge、notes のメッセージ、gh を使った pr / issue / release の作成、編集、コメント、gh api の引数
 // - Artifact: 公開される HTML
 // - MCP: 書き込みを示す名前のツールの引数
 //
@@ -259,7 +259,7 @@ export function commandTexts(
 
   const texts: string[] = [];
   const short = String.raw`-[A-Za-z]*m|-[bftnF]`;
-  const long = String.raw`--message|--body|--title|--notes|--field|--raw-field`;
+  const long = String.raw`--message|--body|--title|--notes|--field|--raw-field|--subject|--comment`;
   // -n と -f は値なしで使用できるため、- で始まる単語は値ではなく次のフラグとして扱う。
   for (const m of command.matchAll(
     new RegExp(
@@ -366,7 +366,7 @@ function readApproved(dir: string): string {
 }
 
 const COMMIT_OR_GH =
-  /\bgit\s+(-C\s+\S+\s+)?commit(\s|$)|\bgh\s+(pr|issue|release)\s+(create|edit|comment|review)\b/;
+  /\bgit\b[^;&|\n]*?\s(?:commit|tag|merge|notes)(?:\s|$)|\bgh\s+(?:(?:pr|issue|release)\s+(?:create|edit|comment|review|merge|close)|api)\b/;
 const MCP_WRITE =
   /(send|create|update|reply|post|comment|draft|forward|schedule|write|edit|batch|append|add)/i;
 
