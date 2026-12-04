@@ -21,18 +21,4 @@
         || echo "herdr の Claude Code integration の install に失敗した" >&2
     fi
   '';
-
-  launchd.agents.mutagen = {
-    enable = true;
-    config = {
-      Label = "io.mutagen.daemon";
-      ProgramArguments = [
-        "${pkgs.mutagen}/bin/mutagen"
-        "daemon"
-        "run"
-      ];
-      RunAtLoad = true;
-      KeepAlive = true;
-    };
-  };
 }

@@ -104,8 +104,5 @@ in
     ".claude/textlint" = {
       source = mkSymlink ".config/claude/textlint";
     };
-    ".mutagen.yml" = {
-      source = mkSymlink ".config/mutagen.yml";
-    };
   } // skillFiles;
 }

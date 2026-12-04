@@ -1,4 +1,4 @@
-.PHONY: apply bootstrap update mutagen-setup
+.PHONY: apply bootstrap update
 
 HOST ?= $(shell scutil --get LocalHostName)
 
@@ -15,6 +15,3 @@ bootstrap:
 
 update:
 	nix flake update
-
-mutagen-setup:
-	./scripts/mutagen-setup.sh

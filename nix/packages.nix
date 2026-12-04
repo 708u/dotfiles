@@ -59,8 +59,6 @@ in
     lsd
     macism
     markdownlint-cli2
-    mutagen
-    mutagen-compose
     mysql84
     parallel
     pnpm

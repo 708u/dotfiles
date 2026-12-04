@@ -179,8 +179,3 @@ brew bundle の `start_service` では起動できない。
 sudo brew services start batt
 batt limit 80
 ```
-
-## mutagen
-
-- 設定変更後は `mutagen sync reset <session>` で反映
-- terminate → 再作成は不要
