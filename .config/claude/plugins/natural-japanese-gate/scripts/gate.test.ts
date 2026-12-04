@@ -222,6 +222,34 @@ describe("Artifact と MCP", () => {
     ).toBe("allow");
   });
 
+  test("複数行に分かれたタグの属性の行は判定しない", () => {
+    expect(
+      decide("mcp__claude_ai_Slack__slack_send_message", {
+        text: '<img src="a.png"\n  alt="写真">',
+      }),
+    ).toBe("allow");
+  });
+
+  test("比較演算子の < と > の間にある承認済みの文を通す", () => {
+    approve(
+      "a.txt",
+      "a < b のときは左の値を使い、候補者の一覧を新しく作り、x > 0 の要素だけを数える\n",
+    );
+    expect(
+      decide("mcp__claude_ai_Slack__slack_send_message", {
+        text: "候補者の一覧を新しく作り",
+      }),
+    ).toBe("allow");
+  });
+
+  test("タグ名で始まらない < と > の間の未承認の文はブロックする", () => {
+    expect(
+      decide("mcp__claude_ai_Slack__slack_send_message", {
+        text: "<新しい処理を加える>",
+      }),
+    ).toBe("deny");
+  });
+
   test("書き込み用の MCP の未承認の文はブロックする", () => {
     expect(
       decide("mcp__claude_ai_Asana__create_tasks", {

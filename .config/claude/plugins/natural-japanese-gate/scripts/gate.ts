@@ -69,8 +69,12 @@ export function japaneseKey(s: string): string {
   return s.replace(NON_JAPANESE, "");
 }
 
+// a < b のような比較演算子を残すため、タグ名で始まるテキストのみをタグとして扱う。1 行ずつチェックするため、行頭の属性や行末の閉じられていないタグも、複数行に分割されたタグの一部として削除する。
 function stripTags(s: string): string {
-  return s.replace(/<[^>\n]*>/g, "");
+  return s
+    .replace(/<\/?[A-Za-z](?:[^<>\n]|\n(?!\s*\n))*>/g, "")
+    .replace(/^\s*(?:[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*')\s*)+\/?>/gm, "")
+    .replace(/<\/?[A-Za-z][^<>\n]*$/gm, "");
 }
 
 // mode は各行のどの部分をチェックするかを決める。
