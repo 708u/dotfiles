@@ -25,8 +25,6 @@
       "mas"
       "serverless"
       "aws-sam-cli"
-      "ghz"
-      "k1low/tap/tbls"
       "k1low/tap/tbls-ask"
     ];
 
@@ -45,7 +43,6 @@
       "dropbox"
       "figma"
       "gather"
-      "gcloud-cli"
       "ghostty"
       "google-chrome"
       "google-japanese-ime"

@@ -10,6 +10,9 @@ let
     checkFlags = [ "--skip=provider::tests::open_finds_every_file_of_a_fixture_session" ];
   };
   textlint = pkgs.callPackage ./textlint.nix { };
+  google-cloud-sdk-with-components = pkgs.google-cloud-sdk.withExtraComponents [
+    pkgs.google-cloud-sdk.components.gcloud-crc32c
+  ];
   markdownlint-cli2 = pkgs.writeShellScriptBin "markdownlint-cli2" ''
     exec ${pkgs.markdownlint-cli2}/bin/markdownlint-cli2 --config "$HOME/.config/markdownlint/config.jsonc" "$@"
   '';
@@ -36,11 +39,13 @@ in
     hackgen-nf-font
     nerd-fonts.symbols-only
     gh
+    ghz
     ghq
     git-lfs
     gnugrep
     go_1_27
     gogcli
+    google-cloud-sdk-with-components
     goku
     golangci-lint
     graphviz
@@ -64,6 +69,7 @@ in
     shellcheck
     stripe-cli
     terminal-notifier
+    tbls
     textlint
     tflint
     tig
