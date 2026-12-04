@@ -314,6 +314,25 @@ describe("Artifact と MCP", () => {
     ).toBe("deny");
   });
 
+  test.each([
+    "mcp__claude_ai_Gmail__list_drafts",
+    "mcp__claude_ai_Notion__notion-get-comments",
+    "mcp__claude_ai_Google_Sheets__batch_get",
+    "mcp__claude_ai_Asana__get_address",
+  ])("名前に書き込みの語を含む読み込み用の MCP は対象外: %s", (tool) => {
+    expect(decide(tool, { query: "候補者の一覧を新しく作る" })).toBe("allow");
+  });
+
+  test.each([
+    "mcp__claude_ai_Google_Docs__insert_text",
+    "mcp__plugin_github_github__merge_pull_request",
+    "mcp__plugin_github_github__push_files",
+    "mcp__claude_ai_Docs__batch",
+    "mcp__x__createIssue",
+  ])("書き込み用の MCP の未承認の文はブロックする: %s", (tool) => {
+    expect(decide(tool, { text: "候補者の一覧を新しく作る" })).toBe("deny");
+  });
+
   test("書き込み用の MCP の未承認の文はブロックする", () => {
     expect(
       decide("mcp__claude_ai_Asana__create_tasks", {

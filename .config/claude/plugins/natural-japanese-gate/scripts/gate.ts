@@ -380,8 +380,59 @@ function readApproved(dir: string): string {
 
 const COMMIT_OR_GH =
   /\bgit\b[^;&|\n]*?\s(?:commit|tag|merge|notes)(?:\s|$)|\bgh\s+(?:(?:pr|issue|release)\s+(?:create|edit|comment|review|merge|close)|api)\b/;
-const MCP_WRITE =
-  /(send|create|update|reply|post|comment|draft|forward|schedule|write|edit|batch|append|add)/i;
+const MCP_READ = new Set([
+  "get",
+  "list",
+  "search",
+  "read",
+  "fetch",
+  "find",
+  "query",
+  "view",
+  "describe",
+  "download",
+  "export",
+]);
+const MCP_WRITE = new Set([
+  "send",
+  "create",
+  "update",
+  "reply",
+  "post",
+  "comment",
+  "draft",
+  "forward",
+  "schedule",
+  "write",
+  "edit",
+  "batch",
+  "append",
+  "add",
+  "insert",
+  "replace",
+  "set",
+  "upload",
+  "publish",
+  "share",
+  "submit",
+  "put",
+  "upsert",
+  "merge",
+  "push",
+  "save",
+  "patch",
+]);
+
+// 動詞はツール名の中で最初に現れる既知の動詞とする。これにより、comments や drafts のような単語を含む名前の読み取りツールが書き込みとして扱われないようにする。batch の後には、batch_get のように実際の操作が続く。
+export function isMcpWrite(tool: string): boolean {
+  const verbs = (tool.split("__").pop() ?? "")
+    .replace(/([a-z])([A-Z])/g, "$1_$2")
+    .toLowerCase()
+    .split(/[^a-z]+/)
+    .filter((word) => MCP_READ.has(word) || MCP_WRITE.has(word));
+  const verb = verbs[0] === "batch" && verbs.length > 1 ? verbs[1] : verbs[0];
+  return verb !== undefined && MCP_WRITE.has(verb);
+}
 
 function strings(value: unknown): string[] {
   if (typeof value === "string") return [value];
@@ -439,7 +490,7 @@ export function run(raw: string, store: string): HookOutput | undefined {
       return;
     check(modeForPath(file), readText(file));
   } else if (tool.startsWith("mcp__")) {
-    if (!MCP_WRITE.test(tool.split("__").pop() ?? "")) return;
+    if (!isMcpWrite(tool)) return;
     check("text", strings(input).join("\n"));
   } else {
     return;
