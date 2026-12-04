@@ -16,6 +16,7 @@ let
 in
 {
   home.packages = with pkgs; [
+    agent-browser
     ansible
     awscli2
     bat
