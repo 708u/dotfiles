@@ -1,12 +1,7 @@
 { lib, pkgs, username, ... }:
-{
-  # ターミナルで herdr を開かなくても、ログイン後は herdr のセッションと plugin が動いているようにする。
-  # ログイン直後に GUI のセッションで server を起動しておかないと、リモートの herdr からの接続が
-  # 先に SSH のセッションで server を起動し、その下の pane が login keychain を読めなくなる。
-  # 別の herdr server がすでに動いていると、launchd が起動した方は socket が使用中のためすぐに終了し、
-  # 動いている server には影響しない。plugin は server の環境で起動するため PATH を明示する
-  launchd.user.agents.herdr-server.serviceConfig = {
-    ProgramArguments = [ "${pkgs.herdr}/bin/herdr" "server" ];
+let
+  serverConfig = args: logName: {
+    ProgramArguments = [ "${pkgs.herdr}/bin/herdr" ] ++ args;
     RunAtLoad = true;
     KeepAlive = true;
     ThrottleInterval = 30;
@@ -26,6 +21,14 @@
         "/sbin"
       ];
     };
-    StandardErrorPath = "/Users/${username}/Library/Logs/herdr-server.log";
+    StandardErrorPath = "/Users/${username}/Library/Logs/${logName}";
   };
+in
+{
+  # ターミナルで herdr を開かなくても、ログイン後は herdr のセッションと plugin が動いているようにする。
+  # ログイン直後に GUI のセッションで server を起動しておかないと、リモートの herdr からの接続が
+  # 先に SSH のセッションで server を起動し、その下の pane が login keychain を読めなくなる。
+  # 別の herdr server がすでに動いていると、launchd が起動した方は socket が使用中のためすぐに終了し、
+  # 動いている server には影響しない。plugin は server の環境で起動するため PATH を明示する
+  launchd.user.agents.herdr-server.serviceConfig = serverConfig [ "server" ] "herdr-server.log";
 }
