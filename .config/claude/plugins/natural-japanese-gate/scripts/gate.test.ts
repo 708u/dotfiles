@@ -333,6 +333,17 @@ describe("Artifact と MCP", () => {
     expect(decide(tool, { text: "候補者の一覧を新しく作る" })).toBe("deny");
   });
 
+  test("別の送信先に送る同じ文は、再試行として通さない", () => {
+    const send = (channel: string) =>
+      decide("mcp__claude_ai_Slack__slack_send_message", {
+        channel,
+        text: "候補者の一覧を新しく作る",
+      });
+    expect(send("A")).toBe("deny");
+    expect(send("B")).toBe("deny");
+    expect(send("B")).toBe("allow");
+  });
+
   test("書き込み用の MCP の未承認の文はブロックする", () => {
     expect(
       decide("mcp__claude_ai_Asana__create_tasks", {

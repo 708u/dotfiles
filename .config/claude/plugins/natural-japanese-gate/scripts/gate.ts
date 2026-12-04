@@ -499,14 +499,16 @@ export function run(raw: string, store: string): HookOutput | undefined {
   const lines = [...new Set(unapproved)];
   if (lines.length === 0 && errors.length === 0) return;
 
-  // 同じ未承認の行が 1 時間以内に再度送信された場合は許可する。
+  // 同じツール呼び出しが RETRY_MINUTES 以内に再送された場合は許可する。ハッシュにはツール名と入力全体が含まれるため、同じテキストを別の宛先に送信した場合は再度チェックされる。
   // これにより、既存テキストの引用やコピーしたログなど、skill の対象外のテキストを記述できるようになる。
   // 読み取れない本文ファイルは内容がチェックされていないため、常にブロックされる。
   if (errors.length === 0) {
     const denied = join(store, "denied");
     const marker = join(
       denied,
-      createHash("sha256").update(lines.join("\n")).digest("hex"),
+      createHash("sha256")
+        .update(JSON.stringify([tool, input, lines]))
+        .digest("hex"),
     );
     const expiry = Date.now() - RETRY_MINUTES * 60 * 1000;
     if (existsSync(marker) && statSync(marker).mtimeMs > expiry) {
