@@ -117,6 +117,23 @@ describe("Edit", () => {
     ).toBe("deny");
   });
 
+  test("replace_all の Edit は、置換されるすべての行で変更の量を数える", () => {
+    const items = ["一", "二", "三", "四", "五", "六", "七", "八", "九", "十"];
+    writeFileSync(
+      join(repo, "list.md"),
+      items.map((n) => `- 項目${n}の設定を保存する\n`).join(""),
+    );
+    const replace = (replace_all: boolean) =>
+      decide("Edit", {
+        file_path: join(repo, "list.md"),
+        old_string: "を保存する",
+        new_string: "を保存しないでおく",
+        replace_all,
+      });
+    expect(replace(false)).toBe("allow");
+    expect(replace(true)).toBe("deny");
+  });
+
   test("MultiEdit は各編集を判定する", () => {
     expect(
       decide("MultiEdit", {

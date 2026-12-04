@@ -23,7 +23,11 @@ import { dirname, join, resolve } from "node:path";
 
 type Mode = "text" | "code";
 
-type Edit = { old_string?: string; new_string?: string };
+type Edit = {
+  old_string?: string;
+  new_string?: string;
+  replace_all?: boolean;
+};
 
 type ToolInput = Edit & {
   file_path?: string;
@@ -310,21 +314,26 @@ export function editedLines(input: ToolInput, existing: string): string {
   for (const edit of input.edits ?? [input]) {
     const old = edit.old_string ?? "";
     const replacement = edit.new_string ?? "";
-    const at = old === "" ? -1 : content.indexOf(old);
+    let at = old === "" ? -1 : content.indexOf(old);
     if (at < 0) {
       lines.push(replacement);
       continue;
     }
-    const start = at === 0 ? 0 : content.lastIndexOf("\n", at - 1) + 1;
-    const after = at + old.length;
-    const end =
-      content.indexOf("\n", after) < 0
-        ? content.length
-        : content.indexOf("\n", after);
-    lines.push(
-      content.slice(start, at) + replacement + content.slice(after, end),
-    );
-    content = content.slice(0, at) + replacement + content.slice(after);
+    while (at >= 0) {
+      const start = at === 0 ? 0 : content.lastIndexOf("\n", at - 1) + 1;
+      const after = at + old.length;
+      const end =
+        content.indexOf("\n", after) < 0
+          ? content.length
+          : content.indexOf("\n", after);
+      lines.push(
+        content.slice(start, at) + replacement + content.slice(after, end),
+      );
+      content = content.slice(0, at) + replacement + content.slice(after);
+      at = edit.replace_all
+        ? content.indexOf(old, at + replacement.length)
+        : -1;
+    }
   }
   return lines.join("\n");
 }
