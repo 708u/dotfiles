@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { run } from "./gate";
@@ -153,6 +159,18 @@ describe("Edit", () => {
         content: "# Doc\n\n- trace には `session` の cookie が記録される\n",
       }),
     ).toBe("allow");
+  });
+
+  test("リポジトリの外の symlink を経由して編集するファイルも判定する", () => {
+    mkdirSync(join(root, "outside"));
+    symlinkSync(join(repo, "doc.md"), join(root, "outside", "link.md"));
+    expect(
+      decide("Edit", {
+        file_path: join(root, "outside", "link.md"),
+        old_string: "ZZZ",
+        new_string: "- 本文を新しく書く",
+      }),
+    ).toBe("deny");
   });
 
   test("git で管理されていないファイルは対象外", () => {

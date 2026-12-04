@@ -15,11 +15,12 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 type Mode = "text" | "code";
 
@@ -363,6 +364,17 @@ function inRepository(path: string): boolean {
   );
 }
 
+// ~/.claude 配下のファイルなど、リポジトリ外からのリンクを経由して到達する追跡対象ファイルもチェックされるように、シンボリックリンクを解決する。
+function realPath(path: string): string {
+  const rest: string[] = [];
+  let dir = path;
+  while (!existsSync(dir) && dir !== "/") {
+    rest.unshift(basename(dir));
+    dir = dirname(dir);
+  }
+  return join(realpathSync(dir), ...rest);
+}
+
 function readText(path: string): string {
   try {
     return readFileSync(path, "utf8");
@@ -467,8 +479,9 @@ export function run(raw: string, store: string): HookOutput | undefined {
   };
 
   if (tool === "Write" || tool === "Edit" || tool === "MultiEdit") {
-    const file = input.file_path;
-    if (!file || !inRepository(file)) return;
+    if (!input.file_path) return;
+    const file = realPath(resolve(cwd, input.file_path));
+    if (!inRepository(file)) return;
     check(modeForPath(file), editedLines(input, readText(file)), file);
   } else if (tool === "Bash") {
     const command = input.command ?? "";
