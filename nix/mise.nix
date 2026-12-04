@@ -8,7 +8,6 @@
       };
       tools = {
         node = "22";
-        python = "3.10";
         terraform = "1.7.5";
         dart = "3.12.2";
       };

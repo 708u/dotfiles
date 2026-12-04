@@ -23,8 +23,6 @@
 
     brews = [
       "mas"
-      "serverless"
-      "aws-sam-cli"
       "k1low/tap/tbls-ask"
     ];
 
@@ -35,14 +33,12 @@
       "alt-tab"
       "android-studio"
       "appcleaner"
-      "asana"
       "claude"
       "chrome-remote-desktop-host"
       "cyberduck"
       "discord"
       "dropbox"
       "figma"
-      "gather"
       "ghostty"
       "google-chrome"
       "google-japanese-ime"

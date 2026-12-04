@@ -26,7 +26,6 @@ in
     buf
     bun
     cargo
-    circleci-cli
     clang-tools
     coreutils
     deno
@@ -65,7 +64,6 @@ in
     protobuf
     ripgrep
     rustc
-    saml2aws
     shellcheck
     stripe-cli
     terminal-notifier
