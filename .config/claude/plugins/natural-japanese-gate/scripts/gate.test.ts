@@ -520,6 +520,24 @@ describe("Artifact と MCP", () => {
     ).toBe("deny");
   });
 
+  test("Artifact で公開する JSON の未承認の文はブロックし、バイナリは読み込まない", () => {
+    writeFileSync(join(root, "data.json"), '{"title": "本文を新しく書く"}\n');
+    expect(decide("Artifact", { file_path: join(root, "data.json") })).toBe(
+      "deny",
+    );
+    expect(
+      decide("Artifact", {
+        file_path: join(root, "missing.html"),
+        files: { "d.json": "data.json" },
+        root,
+      }),
+    ).toBe("deny");
+    writeFileSync(join(root, "image.png"), "# 本文を新しく書く\n");
+    expect(
+      decide("Artifact", { file_path: join(root, "image.png"), asset: true }),
+    ).toBe("allow");
+  });
+
   test("Artifact のコメントへの未承認の返信はブロックする", () => {
     expect(
       decide("ArtifactComments", { action: "reply", text: "本文を新しく書く" }),

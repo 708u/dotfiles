@@ -373,6 +373,9 @@ export function editedLines(input: ToolInput, existing: string): string {
   return lines.join("\n");
 }
 
+const ARTIFACT_TEXT =
+  /\.(html?|md|mdx|markdown|txt|json|js|mjs|css|svg|csv|xml)$/i;
+
 function artifactFiles(input: ToolInput, cwd: string): string[] {
   const base = resolve(cwd, input.root ?? "");
   const files = input.files;
@@ -384,7 +387,7 @@ function artifactFiles(input: ToolInput, cwd: string): string[] {
   return sources
     .filter((s): s is string => typeof s === "string")
     .map((s) => resolve(base, s))
-    .filter((path) => modeForPath(path) === "text");
+    .filter((path) => ARTIFACT_TEXT.test(path));
 }
 
 function modeForPath(path: string): Mode {
@@ -567,7 +570,8 @@ export function run(raw: string, store: string): HookOutput | undefined {
     );
     if (input.file_path) {
       const file = resolve(cwd, input.file_path);
-      if (existsSync(file)) check(modeForPath(file), readText(file));
+      if (ARTIFACT_TEXT.test(file) && existsSync(file))
+        check("text", readText(file));
     }
     for (const file of artifactFiles(input, cwd)) {
       if (existsSync(file)) check("text", readText(file));
