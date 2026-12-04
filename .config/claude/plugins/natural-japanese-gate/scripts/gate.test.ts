@@ -140,6 +140,25 @@ describe("Edit", () => {
     expect(replace(true)).toBe("deny");
   });
 
+  test("大きな文書の書き直しも短い時間で判定する", () => {
+    const kana =
+      "あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめも";
+    let seed = 1;
+    const sentence = () =>
+      Array.from({ length: 40 }, () => {
+        seed = (seed * 48271) % 2147483647;
+        return kana[seed % kana.length];
+      }).join("") + "。";
+    const lines = (n: number) => Array.from({ length: n }, sentence).join("\n");
+    writeFileSync(join(repo, "big.md"), lines(1000));
+    expect(
+      decide("Write", {
+        file_path: join(repo, "big.md"),
+        content: lines(1000),
+      }),
+    ).toBe("deny");
+  });
+
   test("MultiEdit は各編集を判定する", () => {
     expect(
       decide("MultiEdit", {

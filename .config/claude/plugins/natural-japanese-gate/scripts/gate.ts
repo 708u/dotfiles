@@ -184,6 +184,8 @@ export function unapprovedLines(
   const unapproved: string[] = [];
   const smallEdits: string[] = [];
   let changed = 0;
+  // 呼び出しがブロックされることが確定すると、残りの文は小さな修正を検出せずに報告される。大きなドキュメントでは、それらを既存のすべての文と比較するのに時間がかかりすぎるためである。
+  let blocked = false;
   for (const line of input.split("\n")) {
     let status: "approved" | "small" | "unapproved" = "approved";
     for (const sentence of sentences(line, mode)) {
@@ -201,13 +203,15 @@ export function unapprovedLines(
         (existing.key.includes(key) || approved.key.includes(key))
       )
         continue;
-      const d = nearestDistance(key);
+      const d = blocked ? undefined : nearestDistance(key);
       if (d === undefined) {
         status = "unapproved";
+        blocked = true;
         break;
       }
       changed += d;
       status = "small";
+      if (changed > AMEND_MAX_CHARS) blocked = true;
     }
     if (status === "unapproved") unapproved.push(line);
     if (status === "small") smallEdits.push(line);
