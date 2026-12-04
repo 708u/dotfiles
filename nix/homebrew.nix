@@ -58,7 +58,6 @@
       "postman"
       "raycast"
       "realvnc-connect-viewer"
-      "session-manager-plugin"
       "tableplus"
       "visual-studio-code"
       "zoom"
