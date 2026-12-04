@@ -399,6 +399,33 @@ describe("Artifact と MCP", () => {
     ).toBe("deny");
   });
 
+  test("短い文は、承認済みの文の一部と一致しても通さない", () => {
+    approve("a.txt", "この変更で了解です。と返信した\n");
+    const send = () =>
+      decide("mcp__claude_ai_Slack__slack_send_message", {
+        channel: "A",
+        text: "了解です。",
+      });
+    expect(send()).toBe("deny");
+    approve("b.txt", "了解です。\n");
+    expect(
+      decide("mcp__claude_ai_Slack__slack_send_message", {
+        channel: "B",
+        text: "了解です。",
+      }),
+    ).toBe("allow");
+  });
+
+  test("2 つの承認済みのテキストの境界をまたいで一致させない", () => {
+    approve("a.txt", "候補者の一覧を\n");
+    approve("b.txt", "新しく作る\n");
+    expect(
+      decide("mcp__claude_ai_Slack__slack_send_message", {
+        text: "候補者の一覧を新しく作る",
+      }),
+    ).toBe("deny");
+  });
+
   test("書き込み用の MCP の未承認の文はブロックする", () => {
     expect(
       decide("mcp__claude_ai_Asana__create_tasks", {

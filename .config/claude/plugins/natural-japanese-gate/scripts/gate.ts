@@ -59,7 +59,7 @@ const RETENTION_DAYS = 7;
 // NOTE: 直接記述された場合でも --amend で再承認された場合でも小さな修正が受け入れられるよう、この値は finalize.sh の AMEND_MAX_CHARS と同じにしておくこと。
 const AMEND_MAX_CHARS = 20;
 
-// 短い日本語の断片は偶然無関係なテキストと一致することがあるため、日本語文字だけでの比較は行わない。
+// 短い文は偶然無関係なテキストの一部と一致することがあるため、これより短い文は他のテキストの一部ではなく、文全体とのみ比較する。
 const MIN_KEY_CHARS = 6;
 
 const RETRY_MINUTES = 60;
@@ -136,15 +136,25 @@ function distance(a: string, b: string, max: number): number {
 export function unapprovedLines(
   input: string,
   mode: Mode,
-  approvedText: string,
+  approvedTexts: string[],
   existingText: string,
 ): string[] {
-  const corpus = (text: string) => {
-    const t = mode === "text" ? stripTags(text) : text;
-    return { normalized: normalize(t), key: japaneseKey(t) };
+  // 2 つのテキストの境界をまたいで一致しないように、normalize が保持する文字で結合する。
+  const corpus = (texts: string[], sentenceMode: Mode) => {
+    const stripped = texts.map((t) => (mode === "text" ? stripTags(t) : t));
+    return {
+      normalized: stripped.map(normalize).join("\0"),
+      key: stripped.map(japaneseKey).join("\0"),
+      sentences: new Set(
+        texts
+          .flatMap((t) => t.split("\n"))
+          .flatMap((l) => sentences(l, sentenceMode))
+          .map(normalize),
+      ),
+    };
   };
-  const approved = corpus(approvedText);
-  const existing = corpus(existingText);
+  const approved = corpus(approvedTexts, "text");
+  const existing = corpus([existingText], mode);
   const candidates = [
     ...new Set(
       existingText
@@ -178,10 +188,11 @@ export function unapprovedLines(
     let status: "approved" | "small" | "unapproved" = "approved";
     for (const sentence of sentences(line, mode)) {
       const n = normalize(sentence);
+      if (n === "" || existing.sentences.has(n) || approved.sentences.has(n))
+        continue;
       if (
-        n === "" ||
-        existing.normalized.includes(n) ||
-        approved.normalized.includes(n)
+        [...n].length >= MIN_KEY_CHARS &&
+        (existing.normalized.includes(n) || approved.normalized.includes(n))
       )
         continue;
       const key = japaneseKey(sentence);
@@ -392,16 +403,15 @@ function modifiedAt(path: string): number | undefined {
   }
 }
 
-function readApproved(dir: string): string {
+function readApproved(dir: string): string[] {
   const limit = Date.now() - RETENTION_DAYS * 24 * 60 * 60 * 1000;
   try {
     return readdirSync(dir)
       .map((name) => join(dir, name))
       .filter((path) => (modifiedAt(path) ?? 0) > limit)
-      .map(readText)
-      .join("\n");
+      .map(readText);
   } catch {
-    return "";
+    return [];
   }
 }
 
@@ -475,13 +485,13 @@ export function run(raw: string, store: string): HookOutput | undefined {
     tool_input: input = {},
     cwd = process.cwd(),
   } = JSON.parse(raw) as HookInput;
-  let approvedText: string | undefined;
+  let approvedTexts: string[] | undefined;
   const unapproved: string[] = [];
   const errors: string[] = [];
   const check = (mode: Mode, text: string, existingPath?: string) => {
-    approvedText ??= readApproved(join(store, "approved"));
+    approvedTexts ??= readApproved(join(store, "approved"));
     const existing = existingPath ? readText(existingPath) : "";
-    unapproved.push(...unapprovedLines(text, mode, approvedText, existing));
+    unapproved.push(...unapprovedLines(text, mode, approvedTexts, existing));
   };
 
   if (tool === "Write" || tool === "Edit" || tool === "MultiEdit") {
