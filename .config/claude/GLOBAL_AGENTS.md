@@ -524,6 +524,10 @@ func add(a, b int) int { return a + b }
 
 ## ツール操作
 
+### シェル
+
+ユーザーのシェルは zsh である。シェルコマンドは zsh で動作するように記述する。
+
 ### chrome mcp
 
 Claude for Chrome MCPを利用するとき、一連のブラウザ操作をまとめて1つのsubagentに委譲すること。main sessionのcontextを節約するため。
