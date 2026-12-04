@@ -50,6 +50,14 @@ const edit = (file: string, new_string: string, old_string = "ZZZ") =>
 
 const bash = (command: string) => decide("Bash", { command });
 
+const bashIn = (cwd: string, command: string) =>
+  run(
+    JSON.stringify({ tool_name: "Bash", tool_input: { command }, cwd }),
+    store,
+  )?.hookSpecificOutput
+    ? "deny"
+    : "allow";
+
 describe("Edit", () => {
   test("日本語を変えずに識別子を足した文は通す", () => {
     expect(
@@ -146,6 +154,27 @@ describe("Bash", () => {
     expect(bash(`D=${root}; git commit -F "$D/msg.txt"`)).toBe("deny");
     approve("msg.txt", "feat: 設定を読み込む\n");
     expect(bash(`D=${root}; git commit -F "$D/msg.txt"`)).toBe("allow");
+  });
+
+  test("本文のファイルの相対パスは、コマンドを実行するディレクトリから解決する", () => {
+    mkdirSync(join(root, "sub"));
+    writeFileSync(join(root, "sub", "body.md"), "ご指摘の箇所を直しました\n");
+    approve("body.md", "ご指摘の箇所を直しました\n");
+    expect(bashIn(join(root, "sub"), "gh pr create --body-file body.md")).toBe(
+      "allow",
+    );
+    expect(
+      bashIn(repo, `cd ${root}/sub && gh pr create --body-file body.md`),
+    ).toBe("allow");
+    expect(bashIn(repo, `git -C ${root}/sub commit -F body.md`)).toBe("allow");
+  });
+
+  test("相対パスの本文のファイルが未承認ならブロックする", () => {
+    mkdirSync(join(root, "sub"));
+    writeFileSync(join(root, "sub", "body.md"), "本文を新しく書く\n");
+    expect(bashIn(join(root, "sub"), "gh pr create --body-file body.md")).toBe(
+      "deny",
+    );
   });
 
   test("展開できない変数のパスは、再試行してもブロックする", () => {

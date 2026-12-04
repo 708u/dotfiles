@@ -19,7 +19,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 type Mode = "text" | "code";
 
@@ -33,7 +33,11 @@ type ToolInput = Edit & {
   action?: string;
 };
 
-type HookInput = { tool_name?: string; tool_input?: ToolInput };
+type HookInput = {
+  tool_name?: string;
+  tool_input?: ToolInput;
+  cwd?: string;
+};
 
 type HookOutput = {
   hookSpecificOutput?: {
@@ -203,7 +207,7 @@ const FIELD = String.raw`[\w\[\]]+=`;
 // シェルコマンドのうち、テキストとして送信される部分を出力する。
 //
 // - texts: -m、--body、--title、-f/-F key=value などのメッセージ引数、here-string、ヒアドキュメントの本文
-// - files: -F、--file、--body-file、--notes-file で本文として渡されるファイルのパス
+// - files: -F、--file、--body-file、--notes-file で本文として渡されるファイルのパス。相対パスはコマンドが実行されるディレクトリを基準に解決される
 // - bodyInCommand: コマンド自体がヒアドキュメントやリダイレクトで本文を書き出しているかどうか
 //
 // 変数は、同じコマンド内で代入されているか、環境変数として設定されている場合にのみ展開される。
@@ -212,6 +216,7 @@ const FIELD = String.raw`[\w\[\]]+=`;
 export function commandTexts(
   command: string,
   env: Record<string, string | undefined> = process.env,
+  cwd: string = process.cwd(),
 ) {
   const vars: Record<string, string> = {};
   const expand = (raw: string) => {
@@ -239,6 +244,14 @@ export function commandTexts(
     vars[m[1]] = expand(m[2]);
   }
 
+  let base = cwd;
+  const cd = command.match(
+    new RegExp(String.raw`^\s*cd\s+(${TOKEN})\s*(?:&&|;)`),
+  );
+  if (cd) base = resolve(base, expand(cd[1]));
+  const gitDir = command.match(new RegExp(String.raw`\bgit\s+-C\s+(${TOKEN})`));
+  if (gitDir) base = resolve(base, expand(gitDir[1]));
+
   const files: string[] = [];
   let stdin = false;
   for (const m of command.matchAll(
@@ -253,8 +266,8 @@ export function commandTexts(
       continue;
     }
     const field = value.match(new RegExp(`^${FIELD}(@?)(.*)$`, "s"));
-    if (!field) files.push(value);
-    else if (field[1] === "@") files.push(field[2]);
+    if (!field) files.push(resolve(base, value));
+    else if (field[1] === "@") files.push(resolve(base, field[2]));
   }
 
   const texts: string[] = [];
@@ -379,9 +392,11 @@ function strings(value: unknown): string[] {
 }
 
 export function run(raw: string, store: string): HookOutput | undefined {
-  const { tool_name: tool = "", tool_input: input = {} } = JSON.parse(
-    raw,
-  ) as HookInput;
+  const {
+    tool_name: tool = "",
+    tool_input: input = {},
+    cwd = process.cwd(),
+  } = JSON.parse(raw) as HookInput;
   let approvedText: string | undefined;
   const unapproved: string[] = [];
   const errors: string[] = [];
@@ -398,7 +413,11 @@ export function run(raw: string, store: string): HookOutput | undefined {
   } else if (tool === "Bash") {
     const command = input.command ?? "";
     if (!COMMIT_OR_GH.test(command)) return;
-    const { texts, files, bodyInCommand } = commandTexts(command);
+    const { texts, files, bodyInCommand } = commandTexts(
+      command,
+      process.env,
+      cwd,
+    );
     // 本文をファイルとして渡す引数。
     // 同じコマンド内のヒアドキュメントで作成されるファイルはまだ存在しないが、ヒアドキュメント自体はテキストとしてチェックされる。
     for (const path of files) {
