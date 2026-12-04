@@ -5,7 +5,7 @@
     globalConfig = {
       tools = {
         node = "22";
-        terraform = "1.7.5";
+        terraform = "latest";
         dart = "3.12.2";
       };
     };
