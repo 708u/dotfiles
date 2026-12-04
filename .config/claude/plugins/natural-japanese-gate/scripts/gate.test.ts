@@ -322,6 +322,12 @@ describe("Bash", () => {
     ).toBe("deny");
   });
 
+  test("リダイレクトで作る本文のファイルが存在しなければ、再試行してもブロックする", () => {
+    const command = `cat /tmp/x.md > ${root}/out.md && gh pr create -t t --body-file ${root}/out.md`;
+    expect(bash(command)).toBe("deny");
+    expect(bash(command)).toBe("deny");
+  });
+
   test("commit や gh 以外のコマンドは対象外", () => {
     expect(bash('echo "新しい処理を加える"')).toBe("allow");
   });

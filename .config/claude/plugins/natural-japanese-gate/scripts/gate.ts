@@ -234,7 +234,7 @@ const FIELD = String.raw`[\w\[\]]+=`;
 //
 // - texts: -m、--body、--title、-f/-F key=value などのメッセージ引数、here-string、ヒアドキュメントの本文
 // - files: -F、--file、--body-file、--notes-file で本文として渡されるファイルのパス。相対パスはコマンドが実行されるディレクトリを基準に解決される
-// - bodyInCommand: コマンド自体がヒアドキュメントやリダイレクトで本文を書き出しているかどうか
+// - bodyInCommand: コマンド自体がヒアドキュメントで本文を書き出しているかどうか
 //
 // 変数は、同じコマンド内で代入されているか、環境変数として設定されている場合にのみ展開される。
 // sed スクリプトなど、コマンドの他の部分は出力されない。
@@ -324,7 +324,7 @@ export function commandTexts(
   if (stdin || redirect || /\$\(|`/.test(command)) {
     texts.push(...command.split(/["'\n]/));
   }
-  return { texts, files, bodyInCommand: heredoc || redirect };
+  return { texts, files, bodyInCommand: heredoc };
 }
 
 // Write、Edit、または MultiEdit が生成する行を、変更後の内容として出力する。
