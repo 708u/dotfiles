@@ -192,6 +192,15 @@ describe("Edit", () => {
     ).toBe("deny");
   });
 
+  test("大文字の拡張子の文書も全文を判定する", () => {
+    expect(
+      decide("Write", {
+        file_path: join(repo, "NOTES.MD"),
+        content: "本文を新しく書く\n",
+      }),
+    ).toBe("deny");
+  });
+
   test("git で管理されていないファイルは対象外", () => {
     expect(
       decide("Write", {

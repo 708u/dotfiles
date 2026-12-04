@@ -375,7 +375,7 @@ function artifactFiles(input: ToolInput, cwd: string): string[] {
 }
 
 function modeForPath(path: string): Mode {
-  return /\.(md|mdx|markdown|txt|rst|adoc|html|htm)$/.test(path)
+  return /\.(md|mdx|markdown|txt|rst|adoc|html|htm)$/i.test(path)
     ? "text"
     : "code";
 }
