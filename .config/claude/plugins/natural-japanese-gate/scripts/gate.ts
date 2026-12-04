@@ -227,7 +227,8 @@ export function unapprovedLines(
     : unapproved;
 }
 
-const TOKEN = String.raw`\$'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|'[^']*'|[^\s;&|()<>]+`;
+const PIECE = String.raw`\$'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|'[^']*'|[^\s;&|()<>"']+`;
+const TOKEN = `(?:${PIECE})+`;
 const FIELD = String.raw`[\w\[\]]+=`;
 
 // シェルコマンドのうち、テキストとして送信される部分を出力する。
@@ -245,7 +246,7 @@ export function commandTexts(
   cwd: string = process.cwd(),
 ) {
   const vars: Record<string, string> = {};
-  const expand = (raw: string) => {
+  const expandPiece = (raw: string) => {
     if (raw.startsWith("$'"))
       return raw
         .slice(2, -1)
@@ -261,6 +262,10 @@ export function commandTexts(
       )
       .replace(/^~(?=\/|$)/, env.HOME ?? "~");
   };
+  const expand = (raw: string) =>
+    [...raw.matchAll(new RegExp(PIECE, "g"))]
+      .map((m) => expandPiece(m[0]))
+      .join("");
   for (const m of command.matchAll(
     new RegExp(
       String.raw`(?:^|[\s;&|(])(?:export\s+)?([A-Za-z_]\w*)=(${TOKEN})`,

@@ -287,6 +287,11 @@ describe("Bash", () => {
     ],
     ["gh pr merge", 'gh pr merge 1 --squash --body "新しい処理を加える"'],
     ["gh pr close", 'gh pr close 1 --comment "新しい処理を加える"'],
+    ["クォートの連結", "git commit -m 'x'\"新しい処理を加える\""],
+    [
+      "引用符を含むクォートの連結",
+      "git commit -m 'It'\"'\"'s 新しい処理を加える'",
+    ],
     ["値を取らない -n の後の -m", 'git commit -n -m "新しい処理を加える"'],
     [
       "値を取らない -f の後の -t",
