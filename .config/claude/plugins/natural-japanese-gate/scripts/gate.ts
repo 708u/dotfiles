@@ -70,7 +70,7 @@ export function japaneseKey(s: string): string {
 }
 
 function stripTags(s: string): string {
-  return s.replace(/<[^>]*>/g, "");
+  return s.replace(/<[^>\n]*>/g, "");
 }
 
 // mode は各行のどの部分をチェックするかを決める。

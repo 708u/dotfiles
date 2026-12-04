@@ -210,6 +210,18 @@ describe("Artifact と MCP", () => {
     ).toBe("allow");
   });
 
+  test("閉じていない < を含む承認済みの文があっても、別の承認済みの文を通す", () => {
+    approve(
+      "a.txt",
+      "a < b のときは左の値を使う\n\n候補者の一覧を新しく作る\n\nx > 0 の要素だけを数える\n",
+    );
+    expect(
+      decide("mcp__claude_ai_Asana__create_tasks", {
+        tasks: [{ notes: "候補者の一覧を新しく作る" }],
+      }),
+    ).toBe("allow");
+  });
+
   test("書き込み用の MCP の未承認の文はブロックする", () => {
     expect(
       decide("mcp__claude_ai_Asana__create_tasks", {
