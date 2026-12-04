@@ -42,7 +42,6 @@
       "chrome-remote-desktop-host"
       "cyberduck"
       "discord"
-      "docker-desktop"
       "dropbox"
       "figma"
       "gather"

@@ -36,9 +36,6 @@ in
     "gh/config.yml" = {
       source = mkSymlink ".config/gh/config.yml";
     };
-    "zellij/config.kdl" = {
-      source = mkSymlink ".config/zellij/config.kdl";
-    };
     # ~/.config/herdr には socket や log も置かれるため、ディレクトリではなく
     # config.toml だけを symlink にする
     "herdr/config.toml" = {

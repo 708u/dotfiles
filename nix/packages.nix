@@ -25,13 +25,11 @@ in
     cargo
     circleci-cli
     clang-tools
-    colima
     coreutils
     deno
     direnv
     dive
     envchain
-    eza
     fd
     figlet
     fira-code
@@ -59,7 +57,6 @@ in
     lsd
     macism
     markdownlint-cli2
-    mysql84
     parallel
     pnpm
     procs
@@ -73,13 +70,11 @@ in
     textlint
     tflint
     tig
-    tmux
     tree
     trufflehog
     uv
     wget
     yarn
-    zellij
     zoetrope
     zoxide
     zsh
