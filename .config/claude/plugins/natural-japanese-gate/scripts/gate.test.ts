@@ -183,6 +183,19 @@ describe("Bash", () => {
     ],
     ["release --notes", 'gh release create v1 --notes "新しい処理を加える"'],
     ["release -n", 'gh release create v1 -n "新しい処理を加える"'],
+    ["値を取らない -n の後の -m", 'git commit -n -m "新しい処理を加える"'],
+    [
+      "値を取らない -f の後の -t",
+      'gh pr create -f -t "新しい処理を加える" -b x',
+    ],
+    ["区切りのない -m", 'git commit -m"新しい処理を加える"'],
+    ["$'...'", "git commit -m $'fix: 新しい処理を加える\\n'"],
+    ["here-string", 'git commit -F - <<< "新しい処理を加える"'],
+    ["標準入力", "printf '新しい処理を加える' | git commit -F -"],
+    [
+      "記号を含む区切り文字のヒアドキュメント",
+      "git commit -F - <<'END-MSG'\n新しい処理を加える\nEND-MSG",
+    ],
   ])("%s の未承認の本文をブロックする", (_, command) => {
     expect(bash(command)).toBe("deny");
   });
@@ -191,6 +204,16 @@ describe("Bash", () => {
     expect(
       bash(
         `cat > ${root}/new.txt <<'EOF'\n本文を新しく書く\nEOF\ngh pr create --body-file ${root}/new.txt`,
+      ),
+    ).toBe("deny");
+  });
+
+  test("同じコマンドのリダイレクトで書き込む本文のファイルは、コマンドの文字列で判定する", () => {
+    writeFileSync(join(root, "body.md"), "ご指摘の箇所を直しました\n");
+    approve("body.md", "ご指摘の箇所を直しました\n");
+    expect(
+      bash(
+        `printf '新しい処理を加える' > ${root}/body.md && gh pr create --body-file ${root}/body.md`,
       ),
     ).toBe("deny");
   });

@@ -197,22 +197,28 @@ export function unapprovedLines(
     : unapproved;
 }
 
-const TOKEN = String.raw`"(?:[^"\\]|\\.)*"|'[^']*'|[^\s;&|()]+`;
+const TOKEN = String.raw`\$'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|'[^']*'|[^\s;&|()<>]+`;
 const FIELD = String.raw`[\w\[\]]+=`;
 
-// 標準入力から読み込んだシェルコマンドのうち、テキストとして送信される部分を出力する。
+// シェルコマンドのうち、テキストとして送信される部分を出力する。
 //
-// - texts: -m、--body、--title、-f/-F key=value などのメッセージ引数とヒアドキュメントの本文
+// - texts: -m、--body、--title、-f/-F key=value などのメッセージ引数、here-string、ヒアドキュメントの本文
 // - files: -F、--file、--body-file、--notes-file で本文として渡されるファイルのパス
+// - bodyInCommand: コマンド自体がヒアドキュメントやリダイレクトで本文を書き出しているかどうか
 //
-// 変数は、同じコマンド内で代入されているか、環境変数に設定されている場合にのみ展開される。
+// 変数は、同じコマンド内で代入されているか、環境変数として設定されている場合にのみ展開される。
 // sed スクリプトなど、コマンドの他の部分は出力されない。
+// 本文が標準入力から読み込まれる場合、コマンド置換で組み立てられる場合、またはリダイレクトでファイルに書き込まれる場合は本文を抽出できないため、コマンド全体をクォートと改行で分割して texts に追加する。
 export function commandTexts(
   command: string,
   env: Record<string, string | undefined> = process.env,
 ) {
   const vars: Record<string, string> = {};
   const expand = (raw: string) => {
+    if (raw.startsWith("$'"))
+      return raw
+        .slice(2, -1)
+        .replace(/\\(.)/g, (_, c: string) => ({ n: "\n", t: "\t" })[c] ?? c);
     if (raw.startsWith("'")) return raw.slice(1, -1);
     const s = raw.startsWith('"')
       ? raw.slice(1, -1).replace(/\\(.)/g, "$1")
@@ -234,6 +240,7 @@ export function commandTexts(
   }
 
   const files: string[] = [];
+  let stdin = false;
   for (const m of command.matchAll(
     new RegExp(
       String.raw`(?:^|\s)(?:-F|--file|--body-file|--notes-file)(?:=|\s+)(${TOKEN})`,
@@ -241,25 +248,44 @@ export function commandTexts(
     ),
   )) {
     const value = expand(m[1]);
-    if (value === "-") continue;
+    if (value === "-") {
+      stdin = true;
+      continue;
+    }
     const field = value.match(new RegExp(`^${FIELD}(@?)(.*)$`, "s"));
     if (!field) files.push(value);
     else if (field[1] === "@") files.push(field[2]);
   }
 
   const texts: string[] = [];
-  const flags = String.raw`-[A-Za-z]*m|--message|-b|--body|-t|--title|-n|--notes|-f|-F|--field|--raw-field`;
+  const short = String.raw`-[A-Za-z]*m|-[bftnF]`;
+  const long = String.raw`--message|--body|--title|--notes|--field|--raw-field`;
+  // -n と -f は値なしで使用できるため、- で始まる単語は値ではなく次のフラグとして扱う。
   for (const m of command.matchAll(
-    new RegExp(String.raw`(?:^|\s)(?:${flags})(?:=|\s+)(${TOKEN})`, "g"),
+    new RegExp(
+      String.raw`(?:^|\s)(?:(?:${short})(?:=|\s+)?|(?:${long})(?:=|\s+))(?!-)(${TOKEN})`,
+      "g",
+    ),
   )) {
     texts.push(expand(m[1]).replace(new RegExp(`^${FIELD}(?!@)`), ""));
   }
   for (const m of command.matchAll(
-    /<<-?[ \t]*(['"]?)(\w+)\1[^\n]*\n([\s\S]*?)^[ \t]*\2[ \t]*$/gm,
+    new RegExp(String.raw`<<<[ \t]*(${TOKEN})`, "g"),
+  )) {
+    texts.push(expand(m[1]));
+  }
+  let heredoc = false;
+  for (const m of command.matchAll(
+    /<<-?[ \t]*(['"]?)\\?([^\s'"<>;&|()]+)\1[^\n]*\n([\s\S]*?)^[ \t]*\2[ \t]*$/gm,
   )) {
     texts.push(m[3]);
+    heredoc = true;
   }
-  return { texts, files, hasHeredoc: command.includes("<<") };
+  const redirect = /(?:^|[^<>&\d])>>?(?!&)/.test(command);
+  if (stdin || redirect || /\$\(|`/.test(command)) {
+    texts.push(...command.split(/["'\n]/));
+  }
+  return { texts, files, bodyInCommand: heredoc || redirect };
 }
 
 // Write、Edit、または MultiEdit が生成する行を、変更後の内容として出力する。
@@ -372,7 +398,7 @@ export function run(raw: string, store: string): HookOutput | undefined {
   } else if (tool === "Bash") {
     const command = input.command ?? "";
     if (!COMMIT_OR_GH.test(command)) return;
-    const { texts, files, hasHeredoc } = commandTexts(command);
+    const { texts, files, bodyInCommand } = commandTexts(command);
     // 本文をファイルとして渡す引数。
     // 同じコマンド内のヒアドキュメントで作成されるファイルはまだ存在しないが、ヒアドキュメント自体はテキストとしてチェックされる。
     for (const path of files) {
@@ -382,7 +408,7 @@ export function run(raw: string, store: string): HookOutput | undefined {
         );
       } else if (existsSync(path)) {
         check("text", readText(path));
-      } else if (!hasHeredoc) {
+      } else if (!bodyInCommand) {
         errors.push(`本文のファイル (${path}) を読み込めません`);
       }
     }
