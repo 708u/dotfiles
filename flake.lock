@@ -56,11 +56,23 @@
         "type": "github"
       }
     },
+    "private": {
+      "locked": {
+        "path": "./nix/private-stub",
+        "type": "path"
+      },
+      "original": {
+        "path": "./nix/private-stub",
+        "type": "path"
+      },
+      "parent": []
+    },
     "root": {
       "inputs": {
         "home-manager": "home-manager",
         "nix-darwin": "nix-darwin",
         "nixpkgs": "nixpkgs",
+        "private": "private",
         "zoetrope": "zoetrope"
       }
     },

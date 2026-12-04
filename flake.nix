@@ -16,6 +16,9 @@
       url = "github:708u/zoetrope/feat/wrap-layout";
       flake = false;
     };
+    # 公開してはならない設定は、このリポジトリの外に置かれている
+    # この input は空のスタブを指しており、`DOTFILES_PRIVATE_FLAKE` が設定されている場合のみ、`make apply` がそれを private flake に置き換える
+    private.url = "path:./nix/private-stub";
   };
 
   outputs =
@@ -45,6 +48,7 @@
               home-manager.extraSpecialArgs = { inherit dotfilesDir inputs; };
               home-manager.users.${username} = import ./nix/home.nix;
             }
+            inputs.private.darwinModules.default
           ]
           ++ extraModules;
           specialArgs = { inherit inputs username hostname; };
