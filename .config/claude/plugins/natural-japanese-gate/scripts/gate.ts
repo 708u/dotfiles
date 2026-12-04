@@ -233,7 +233,7 @@ const FIELD = String.raw`[\w\[\]]+=`;
 // シェルコマンドのうち、テキストとして送信される部分を出力する。
 //
 // - texts: -m、--body、--title、-f/-F key=value などのメッセージ引数、here-string、ヒアドキュメントの本文
-// - files: -F、--file、--body-file、--notes-file で本文として渡されるファイルのパス。相対パスはコマンドが実行されるディレクトリを基準に解決される
+// - files: -F、--field、--input、--file、--body-file、--notes-file で 本文として渡されるファイルと、< や cat で読み込まれるファイルのパス。相対パスはコマンドを実行するディレクトリを基準に解決される
 // - bodyInCommand: コマンド自体がヒアドキュメントで本文を書き出しているかどうか
 //
 // 変数は、同じコマンド内で代入されているか、環境変数として設定されている場合にのみ展開される。
@@ -282,7 +282,7 @@ export function commandTexts(
   let stdin = false;
   for (const m of command.matchAll(
     new RegExp(
-      String.raw`(?:^|\s)(?:-F|--file|--body-file|--notes-file)(?:=|\s+)(${TOKEN})`,
+      String.raw`(?:^|\s)(?:-F(?:=|\s+)?|(?:--field|--input|--file|--body-file|--notes-file)(?:=|\s+))(${TOKEN})`,
       "g",
     ),
   )) {
@@ -294,6 +294,14 @@ export function commandTexts(
     const field = value.match(new RegExp(`^${FIELD}(@?)(.*)$`, "s"));
     if (!field) files.push(resolve(base, value));
     else if (field[1] === "@") files.push(resolve(base, field[2]));
+  }
+  for (const m of command.matchAll(
+    new RegExp(
+      String.raw`(?:^|[^<])<(?![<(&])\s*(${TOKEN})|\bcat\s+(${TOKEN})\s*[)|]`,
+      "g",
+    ),
+  )) {
+    files.push(resolve(base, expand(m[1] ?? m[2])));
   }
 
   const texts: string[] = [];

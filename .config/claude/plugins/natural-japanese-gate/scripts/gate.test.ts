@@ -328,6 +328,19 @@ describe("Bash", () => {
     expect(bash(command)).toBe("deny");
   });
 
+  test.each([
+    ["gh api --field", "gh api repos/o/r/issues --field body=@ROOT/body.md"],
+    ["gh api --input", "gh api repos/o/r/issues --input ROOT/body.md"],
+    ["コマンド置換の cat", 'gh pr create -t t --body "$(cat ROOT/body.md)"'],
+    ["入力リダイレクト", "git commit -F - < ROOT/body.md"],
+    ["パイプの cat と空白のない -F-", "cat ROOT/body.md | git commit -F-"],
+  ])("%s で読み込む本文のファイルを判定する", (_, command) => {
+    writeFileSync(join(root, "body.md"), "本文を新しく書く\n");
+    expect(bash(command.replaceAll("ROOT", root))).toBe("deny");
+    approve("body.md", "本文を新しく書く\n");
+    expect(bash(command.replaceAll("ROOT", root))).toBe("allow");
+  });
+
   test("commit や gh 以外のコマンドは対象外", () => {
     expect(bash('echo "新しい処理を加える"')).toBe("allow");
   });
