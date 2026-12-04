@@ -27,7 +27,6 @@ in
     clang-tools
     coreutils
     deno
-    direnv
     dive
     envchain
     fd
@@ -36,10 +35,8 @@ in
     hackgen-font
     hackgen-nf-font
     nerd-fonts.symbols-only
-    fzf
     gh
     ghq
-    git
     git-lfs
     gnugrep
     go_1_27
@@ -76,8 +73,6 @@ in
     wget
     yarn
     zoetrope
-    zoxide
-    zsh
     zsh-completions
   ];
 }
