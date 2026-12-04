@@ -2,7 +2,7 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Write|Edit|MultiEdit|Bash|Artifact|mcp__.*",
+        "matcher": "Write|Edit|MultiEdit|Bash|Artifact|ArtifactComments|mcp__.*",
         "hooks": [
           {
             "type": "command",
