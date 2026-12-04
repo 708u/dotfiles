@@ -26,6 +26,7 @@ darwin-rebuild build --flake .
 ## Architecture
 
 nix-darwin + home-manager による macOS 環境の宣言的管理。
+シェルは zsh である。
 
 ```txt
 flake.nix           # エントリーポイント (aarch64-darwin)
