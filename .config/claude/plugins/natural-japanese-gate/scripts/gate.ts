@@ -415,6 +415,8 @@ function inRepository(path: string): boolean {
   );
 }
 
+const AUTO_MEMORY = /\/\.claude\/projects\/[^/]+\/memory\//;
+
 // ~/.claude 配下のファイルなど、リポジトリ外からのリンクを経由して到達する追跡対象ファイルもチェックされるように、シンボリックリンクを解決する。
 function realPath(path: string): string {
   const rest: string[] = [];
@@ -536,7 +538,10 @@ export function run(raw: string, store: string): HookOutput | undefined {
 
   if (tool === "Write" || tool === "Edit" || tool === "MultiEdit") {
     if (!input.file_path) return;
-    const file = realPath(resolve(cwd, input.file_path));
+    const requested = resolve(cwd, input.file_path);
+    // auto memory は AI のみが読み込むため、natural-japanese の対象外である。リポジトリへの symlink で共有している memory がチェックされないよう、symlink を解決する前のパスで判定する。
+    if (AUTO_MEMORY.test(requested)) return;
+    const file = realPath(requested);
     if (!inRepository(file)) return;
     check(modeForPath(file), editedLines(input, readText(file)), file);
   } else if (tool === "Bash") {

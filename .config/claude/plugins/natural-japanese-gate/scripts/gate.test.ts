@@ -192,6 +192,27 @@ describe("Edit", () => {
     ).toBe("deny");
   });
 
+  test("auto memory のディレクトリの symlink を経由する書き込みは対象外", () => {
+    const memory = join(root, "home", ".claude", "projects", "p", "memory");
+    mkdirSync(join(root, "home", ".claude", "projects", "p"), {
+      recursive: true,
+    });
+    mkdirSync(join(repo, "memory"));
+    symlinkSync(join(repo, "memory"), memory);
+    expect(
+      decide("Write", {
+        file_path: join(memory, "note.md"),
+        content: "新しい文を書く\n",
+      }),
+    ).toBe("allow");
+    expect(
+      decide("Write", {
+        file_path: join(repo, "memory", "note.md"),
+        content: "新しい文を書く\n",
+      }),
+    ).toBe("deny");
+  });
+
   test("大文字の拡張子の文書も全文を判定する", () => {
     expect(
       decide("Write", {
