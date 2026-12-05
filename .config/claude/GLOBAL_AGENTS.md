@@ -154,7 +154,7 @@ frontend や UI の変更を含む PR では、変更後の画面のスクリー
 
 draft (`--draft`) で作成し、assigneeとreviewerを指定しない。明示的な指示があったときだけopenで作成する。
 
-reviewer の設定 (`--add-reviewer`) は、明示的に指示されたときだけ行う。draft でも依頼の通知は相手に届くため、文面から読み取りにくいときは設定前に確認する。CODEOWNERS 対象のパスを変える PR を open で作ると、code owner に review が自動で依頼される。動作確認用の PR ではそのパスを避けるか、作成前に確認する。
+reviewer の設定 (`--add-reviewer`) は、明示的に指示されたときだけ行う。draft でも依頼の通知は相手に届くため、文面から読み取りにくいときは設定前に確認する。
 
 ### PR更新時
 
