@@ -204,18 +204,20 @@ twig で扱う主な操作:
 - branch 切り替え時に stash が不要になる
 - 複数 branch を並行して作業できる
 
-### 作成した worktree を herdr の workspace に表示する
+### 作成した worktree を herdr-app の space として表示する
 
-herdr の pane 内 (`HERDR_ENV=1`) で、作成した worktree で Claude Code を起動するときは、次のコマンドを実行してその worktree を独立した workspace として開き、`.result.root_pane.pane_id` で示される pane で `herdr agent start` を実行する。
+hc の terminal (`HC_TERMINAL_ID` が設定されている) で実行中の session が、自身が作成した worktree で Claude Code を起動するときは、herdr-app がその worktree を独立した space として表示するよう、次のコマンドで起動する。
 
 ```bash
-herdr workspace create --cwd <worktree> --label <label> --no-focus
+hc run --bg --no-parent --name <name> --cwd <worktree> --label herdr.space=<name> \
+  -- /bin/zsh -lic 'exec "$@"' zsh claude "<prompt>"
 ```
 
-- 自分の session で worktree 上の作業を続ける場合は、workspace を開かない。開くと、使われない shell だけを含む workspace が残ってしまう。subagent は main session の pane 内で実行されるため、subagent が作成した worktree にも同じことが当てはまる
+- 自身の session 内でその worktree の作業を続ける場合は、terminal を起動しない。起動すると、使われない shell だけが入った terminal が残る。subagent は main session の terminal 内で実行されるため、subagent が作成した worktree にも同じことが当てはまる
 - worktree の作成方法は問わない。`twig add` だけでなく、repository の規則で指定された script や `git worktree add` で作成した worktree にも当てはまる
-- `herdr worktree open` は使わない。repository の親 (main checkout を開いている workspace) からしか worktree を開けず、herdr はすべての子 workspace を作成元の session の下ではなく repository の最後の親の下に表示するため、どの session が作成したか判別できない
-- sidebar で workspace を区別できるよう、`--label` にはタスク名を含む名前を渡す
+- herdr-app は `herdr.space` の label が設定されている terminal のみを表示し、同じ値が設定されている terminal を 1 つの space にまとめる。`--name` に指定した名前など、他の space で使われていない値を渡す
+- `--no-parent` を渡す。これがないと、起動元の terminal のプログラムが終了したときに、その terminal も終了する
+- 上のコマンドのように、対話型の login shell 経由で Claude Code を起動する。hc が起動したプログラムは、shell の設定ファイルが export する変数や PATH を受け取らない
 
 ### ステージするファイルはパスで指定する
 
