@@ -7,7 +7,8 @@ PRIVATE_FLAGS = $(if $(DOTFILES_PRIVATE_FLAKE),--override-input private '$(DOTFI
 
 # UPGRADE_PACKAGES=1 を付けると、apply で更新しないマシンでも既存のパッケージを更新する
 apply:
-	sudo darwin-rebuild switch --flake .#$(HOST) $(PRIVATE_FLAGS)
+# activation 時の brew bundle で MAS アプリを更新するホストでは、Tailscale が接続中の状態のまま進まなくなることがあるため、再接続を確認する wrapper を経由する
+	./scripts/keep-tailscale-connected.sh sudo darwin-rebuild switch --flake .#$(HOST) $(PRIVATE_FLAGS)
 	./scripts/herdr-plugins.sh
 ifneq ($(UPGRADE_PACKAGES),)
 	./scripts/upgrade-packages.sh
