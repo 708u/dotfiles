@@ -30,7 +30,6 @@ in
     coreutils
     deno
     dive
-    envchain
     fd
     figlet
     fira-code

@@ -23,6 +23,8 @@
 
     brews = [
       "mas"
+      # nix store のパスが rebuild のたびに変わり、keychain item へのアクセス権を再付与する必要が生じるため、brew でインストールする。
+      "envchain"
       "k1low/tap/tbls-ask"
     ];
 
