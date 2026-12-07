@@ -1,12 +1,12 @@
 ---
 name: clean-worktree
 description: >-
-  マージ済みの git worktree を一括削除し、対応する herdr の workspace と pane も閉じる。削除済み worktree の CWD を持つシェルが残ると mise が check_working_directory でクラッシュし続けるため、workspace と pane も合わせて閉じる必要がある。「clean worktrees」「worktree 掃除」「twig clean」「不要な worktree 削除」「古い workspace 閉じて」「merged branches 整理」や、mise がクラッシュしている・ReportCrash が重いといった状況でも使用する。
+  マージ済みの git worktree を一括削除し、対応する herdr の workspace と pane、hc の terminal も閉じる。削除済み worktree の CWD を持つシェルが残ると mise が check_working_directory でクラッシュし続けるため、workspace と pane も合わせて閉じる必要がある。「clean worktrees」「worktree 掃除」「twig clean」「不要な worktree 削除」「古い workspace 閉じて」「merged branches 整理」や、mise がクラッシュしている・ReportCrash が重いといった状況でも使用する。
 ---
 
 # Clean Worktree
 
-マージ済み worktree を `twig clean` で削除し、対応する herdr の workspace と pane を閉じるスキル。
+マージ済み worktree を `twig clean` で削除し、対応する herdr の workspace と pane、hc の terminal を閉じるスキル。
 
 削除済み worktree のディレクトリを CWD とするシェルセッションが残ると、mise の activate hook が `check_working_directory` で panic し、ReportCrash が CPU を消費し続ける。このスキルは worktree 削除と workspace・pane のクリーンアップをセットで行うことで、この問題を防ぐ。
 
@@ -119,12 +119,36 @@ CWD が存在しない worktree パスを指している pane について、ス
 - 一部だけ該当すれば該当する pane を閉じる
 - 閉じる前にユーザーに確認を取る
 
-### 5. 完了報告
+### 5. hc terminal の終了
+
+herdr pane と同じ方法で、削除された worktree をディレクトリとしている hc terminal を終了する。セッションが hc terminal 上で実行されていない場合 (`HC_TERMINAL_ID` が設定されていない場合) は、このステップをスキップしてその旨を報告する。
+
+稼働中の terminal を、それぞれが現在開いているディレクトリとともに一覧表示する。
+
+```bash
+hc ls --json | jq -r '.terminals[].address' | while read -r t; do
+  hc get "$t" --json | jq -r '[.address, .name // "-", .foreground.cwd // .cwd] | @tsv'
+done
+```
+
+ステップ 2 で削除された worktree のパス、または worktree ディレクトリの規則に一致して現在は存在しないパスをディレクトリとしている terminal を抽出する。呼び出し元の terminal (`$HC_TERMINAL_ID`) は除外する。
+
+対象となる terminal とそのディレクトリをユーザーに提示し、確認を得たうえで各 terminal を終了する。
+
+```bash
+hc kill <address>
+hc rm <address>
+```
+
+別のマシン上の terminal のアドレスは `<machine>/t7` の形式である。そのマシン上にディレクトリが存在するかどうかは、`hc exec --on <machine> -- test -d <path>` で確認する。
+
+### 6. 完了報告
 
 次の内容をまとめて報告する。
 
 - 削除した worktree とブランチ名
 - 閉じた herdr の workspace と pane (twig clean 由来 / stale CWD 由来を区別)
+- 終了した hc terminal
 - スキップされたブランチとその理由(あれば)
 
 ## 注意点
