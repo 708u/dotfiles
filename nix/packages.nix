@@ -10,6 +10,7 @@ let
     checkFlags = [ "--skip=provider::tests::open_finds_every_file_of_a_fixture_session" ];
   };
   textlint = pkgs.callPackage ./textlint.nix { };
+  agent-browser = pkgs.callPackage ./agent-browser.nix { };
   google-cloud-sdk-with-components = pkgs.google-cloud-sdk.withExtraComponents [
     pkgs.google-cloud-sdk.components.gcloud-crc32c
   ];
