@@ -6,14 +6,14 @@ when working with code in this repository.
 ## Commands
 
 ```bash
-# 設定を macOS に適用 (適用先は LocalHostName で判定する)
+# 設定を macOS に適用 (適用先は LocalHostName で判定する)。
+# Tailscale が更新されたときは、再接続まで確認する
 make apply
 
 # hostname が未設定のマシンへの初回適用
 make apply HOST=708uServer
 
-# 適用に加えて brew・cask・App Store のアプリを更新する。
-# Tailscale を更新したときは再接続まで確認する
+# apply で既存パッケージを更新しないホストでは、apply に加えて brew、cask、App Store アプリも更新する
 make apply UPGRADE_PACKAGES=1
 
 # Nix flake を更新
