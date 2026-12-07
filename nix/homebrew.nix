@@ -45,6 +45,7 @@
       "ghostty"
       "google-chrome"
       "google-japanese-ime"
+      "herdr-app"
       "karabiner-elements"
       "ngrok"
       "notion"
