@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# worktree を作成し、herdr の workspace で Claude Code を起動して prompt を送る。
+# worktree を作成し、hc の terminal で Claude Code を起動して prompt を渡す。
 # 結果は status=... の 1 行で出力し、失敗時のみ画面の末尾を続けて出力する。
 #
-# usage: spawn.sh [--pre-run <command>] [--source <branch>] [--machine <label>] [--priority <P1|P2|P3>] <branch> <prompt-file>
+# usage: spawn.sh [--pre-run <command>] [--source <branch>] [--machine <name>] <branch> <prompt-file>
 #
-# --machine を指定すると、herdr machine に保存したマシンへ SSH で script と prompt を転送し、
+# --machine を指定すると、hc machine に追加したマシンへ script と prompt を転送し、
 # remote の同じパスにある repository でこの script を実行する。
 # --remote-base は remote 側の実行で内部的に使う。
 set -euo pipefail
@@ -12,14 +12,12 @@ set -euo pipefail
 pre_run=""
 source_branch=""
 machine=""
-priority="P2"
 remote_base=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --pre-run) pre_run="$2"; shift 2 ;;
     --source) source_branch="$2"; shift 2 ;;
     --machine) machine="$2"; shift 2 ;;
-    --priority) priority="$2"; shift 2 ;;
     --remote-base) remote_base="$2"; shift 2 ;;
     *) break ;;
   esac
@@ -32,18 +30,15 @@ fi
 branch="$1"
 prompt_file="$2"
 
-case "$priority" in
-  P1 | P2 | P3) ;;
-  *)
-    echo "status=error reason=invalid_priority priority=$priority"
-    exit 1
-    ;;
-esac
-
 if [[ ! -s "$prompt_file" ]]; then
   echo "status=error reason=prompt_file_not_found path=$prompt_file"
   exit 1
 fi
+
+# 停止している core はどの hc コマンドでも起動し、その core はこのプロセスの環境変数を以降に開くすべての terminal に引き継ぐ。hc を実行する前に、core が起動していることを確認する。
+core_running() {
+  bun -e 'const s = require("net").connect(process.argv[1]); s.on("connect", () => process.exit(0)); s.on("error", () => process.exit(1));' "$HOME/.local/state/herdr-core/default/default.sock" 2>/dev/null
+}
 
 # set -e で途中の command が失敗しても、呼び出し側が status 行で分岐できるようにする
 summary=""
@@ -52,9 +47,11 @@ trap 'echo "status=error ${summary:+$summary }command=$BASH_COMMAND"' ERR
 repo_root=$(git rev-parse --show-toplevel)
 
 if [[ -n "$machine" ]]; then
-  target=$(herdr machine list --json | jq -r --arg m "$machine" \
-    '.[] | select(.enabled and (.label == $m or .id == $m)) | .target' | head -1)
-  if [[ -z "$target" ]]; then
+  if ! core_running; then
+    echo "status=error reason=core_not_running"
+    exit 1
+  fi
+  if ! hc machine ls --json | jq -e --arg m "$machine" '.machines[] | select(.name == $m)' >/dev/null; then
     echo "status=error reason=machine_not_found machine=$machine"
     exit 1
   fi
@@ -66,32 +63,27 @@ if [[ -n "$machine" ]]; then
   rel="${repo_root#"$HOME"/}"
   base="${source_branch:-$(git symbolic-ref --short refs/remotes/origin/HEAD | sed 's|^origin/||')}"
   summary="machine=$machine"
-
-  # remote の dotfiles が古くても手元と同じ処理になるよう、script 自体と set-priority.sh も転送する
-  bundle=$(mktemp -d)
-  cp "$0" "$bundle/spawn.sh"
-  cp "$prompt_file" "$bundle/prompt.txt"
-  files=(spawn.sh prompt.txt)
-  if [[ -f ~/.config/herdr/set-priority.sh ]]; then
-    cp ~/.config/herdr/set-priority.sh "$bundle/set-priority.sh"
-    files+=(set-priority.sh)
+  if ! hc exec --on "$machine" -- test -d "$rel"; then
+    echo "status=error reason=remote_repo_not_found path=~/$rel machine=$machine"
+    exit 1
   fi
-  remote_dir=$(tar -C "$bundle" -cf - "${files[@]}" |
-    ssh -o BatchMode=yes "$target" 'd=$(mktemp -d); tar -xf - -C "$d"; echo "$d"')
-  rm -rf "$bundle"
 
-  args=(--remote-base "$base" --priority "$priority")
+  # remote の dotfiles が古くても手元と同じ処理になるよう、script 自体も転送する
+  remote_dir=$(hc exec --on "$machine" -- mktemp -d)
+  hc file write --on "$machine" "$remote_dir/spawn.sh" <"$0" >/dev/null
+  hc file write --on "$machine" "$remote_dir/prompt.txt" <"$prompt_file" >/dev/null
+
+  args=(--remote-base "$base")
   [[ -n "$pre_run" ]] && args+=(--pre-run "$pre_run")
   args+=("$branch" "$remote_dir/prompt.txt")
-  # remote の shell の設定で cd が一覧などを出力しても status 行に混ざらないよう捨てる
-  remote_cmd="cd ~/$(printf %q "$rel") >/dev/null 2>&1 || { echo \"status=error reason=remote_repo_not_found path=~/$rel\"; exit 1; }"
-  remote_cmd+="; HERDR_ENV=1 bash $remote_dir/spawn.sh $(printf '%q ' "${args[@]}"); code=\$?; rm -rf $remote_dir; exit \$code"
 
   # remote の status 行は remote 側の script が出力するため、ここでは失敗を ERR trap に渡さない
   trap - ERR
   set +e
-  ssh -o BatchMode=yes "$target" "$remote_cmd" | sed "/^status=/s/\$/ machine=$machine/"
-  exit "${PIPESTATUS[0]}"
+  hc exec --on "$machine" --cwd "$rel" -- bash "$remote_dir/spawn.sh" "${args[@]}" | sed "/^status=/s/\$/ machine=$machine/"
+  code="${PIPESTATUS[0]}"
+  hc exec --on "$machine" -- rm -rf "$remote_dir" >/dev/null 2>&1
+  exit "$code"
 fi
 
 source_args=()
@@ -117,59 +109,52 @@ jq --arg path "$worktree" '
   })
 ' ~/.claude.json >~/.claude.json.tmp && mv ~/.claude.json.tmp ~/.claude.json
 
-if [[ "${HERDR_ENV:-}" != 1 ]]; then
-  echo "status=no_herdr worktree=$worktree"
+if ! core_running; then
+  echo "status=no_core worktree=$worktree"
   exit 0
 fi
 
 label="${branch//\//-}"
-# 呼び出し元とは独立した並列のタスクとして扱うため、worktree open で repository 配下に登録せず、単独の workspace にする
-workspace_json=$(herdr workspace create --cwd "$worktree" --label "$label" --no-focus)
-workspace=$(jq -r '.result.workspace.workspace_id' <<<"$workspace_json")
-pane=$(jq -r '.result.root_pane.pane_id' <<<"$workspace_json")
-summary="worktree=$worktree workspace=$workspace pane=$pane"
-
-# この script の隣に転送された set-priority.sh があれば、それを使う
-set_priority="$(dirname "$0")/set-priority.sh"
-[[ -x "$set_priority" ]] || set_priority=~/.config/herdr/set-priority.sh
-# Claude Code の起動のほうが優先度の設定より重要なため、ここで失敗しても script は止めない
-if "$set_priority" "$priority" "$workspace" >/dev/null 2>&1; then
-  summary="$summary priority=$priority"
-else
-  summary="$summary priority=failed"
-fi
-
-if [[ -n "$pre_run" ]]; then
-  # 入力した command 行も画面に残るため、目印は数字が続く形で照合する
-  herdr pane run "$pane" "$pre_run; echo \"PRERUN_EXIT=\$?\"" >/dev/null
-  matched=$(herdr pane wait-output "$pane" --regex 'PRERUN_EXIT=[0-9]+' --timeout 600000 |
-    jq -r '.result.matched_line')
-  code=$(grep -oE 'PRERUN_EXIT=[0-9]+' <<<"$matched" | tail -1)
-  if [[ "${code#PRERUN_EXIT=}" != 0 ]]; then
-    echo "status=pre_run_failed ${code} $summary"
-    herdr pane read "$pane" --source recent-unwrapped --lines 20
-    exit 1
-  fi
-fi
-
 # agent 名は [a-z][a-z0-9_-]{0,31} に一致し、起動中の agent の中で一意である必要がある
 base=$(tr '[:upper:]' '[:lower:]' <<<"$label" | tr -c 'a-z0-9_\n-' '-' | cut -c1-29)
 [[ "$base" =~ ^[a-z] ]] || base="a$base"
 agent="$base"
 n=2
-while herdr agent get "$agent" >/dev/null 2>&1; do
+while [[ $(hc get "$agent" --json 2>/dev/null | jq -r '.state // empty') == live ]]; do
   agent="$base-$n"
   n=$((n + 1))
 done
 summary="$summary agent=$agent"
 
-if ! herdr agent start "$agent" --kind claude --pane "$pane" --timeout 60000 \
-  -- --permission-mode auto >/dev/null 2>&1; then
-  echo "status=agent_not_ready $summary"
-  herdr pane read "$pane" --source recent-unwrapped --lines 20
-  exit 1
+if [[ -n "$pre_run" ]]; then
+  pre=$(hc run --bg --no-parent --json --cwd "$worktree" --label "herdr.space=$agent" -- /bin/zsh -lic "$pre_run" | jq -r '.address')
+  hc wait "$pre" --timeout 600 >/dev/null 2>&1 || true
+  code=$(hc get "$pre" --json | jq -r 'if .state == "finished" then (.exit_code // 1) else "timeout" end')
+  if [[ "$code" != 0 ]]; then
+    echo "status=pre_run_failed exit=$code $summary terminal=$pre"
+    hc read --lines 20 "$pre"
+    exit 1
+  fi
+  hc rm "$pre" >/dev/null 2>&1 || true
 fi
 
-# prompt は bracketed paste で送るため、terminal の 1 行入力の上限を受けない
-herdr agent prompt "$agent" "$(cat "$prompt_file")" >/dev/null
+# hc から起動されたプログラムには、core のログイン環境しか引き継がれない。シェルの設定ファイルが export する変数や PATH も引き継がれるように、対話型ログインシェル経由で起動する。
+terminal=$(hc run --bg --no-parent --json --name "$agent" --cwd "$worktree" --label "herdr.space=$agent" -- /bin/zsh -lic 'exec "$@"' zsh claude --permission-mode auto "$(cat "$prompt_file")" | jq -r '.address')
+summary="$summary terminal=$terminal"
+
+ready=""
+for _ in $(seq 1 120); do
+  info=$(hc get "$terminal" --json)
+  [[ $(jq -r '.state' <<<"$info") == live ]] || break
+  if [[ -n $(jq -r '.status.state // empty' <<<"$info") ]]; then
+    ready=1
+    break
+  fi
+  sleep 0.5
+done
+if [[ -z "$ready" ]]; then
+  echo "status=agent_not_ready $summary"
+  hc read --lines 20 "$terminal"
+  exit 1
+fi
 echo "status=started $summary"

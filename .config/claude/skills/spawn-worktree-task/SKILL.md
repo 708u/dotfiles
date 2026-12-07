@@ -1,15 +1,15 @@
 ---
 name: spawn-worktree-task
 description: >-
-  セッションの文脈から別の作業を切り出し、新しい worktree の herdr workspace で Claude Code を起動して prompt を渡す。herdr machine に保存したリモートのマシンでも起動できる。「worktree で別タスクを始めて」「この作業を別の Claude に任せて」「spawn worktree」「リモートのマシンに任せて」「server で worker を動かして」で使用。
-argument-hint: "[切り出す作業の指定...] [with /command...] [on <machine>] [P1|P2|P3]"
+  セッションのコンテキストから独立した作業を切り出し、新しい worktree 内の hc terminal で Claude Code を起動して prompt を渡す。hc machine に追加されたリモートマシン上で起動することもできる。「worktree で別タスクを始めて」「この作業を別の Claude に任せて」「spawn worktree」「リモートのマシンに任せて」「server で worker を動かして」で使用。
+argument-hint: "[切り出す作業の指定...] [with /command...] [on <machine>]"
 ---
 
 # spawn-worktree-task
 
 指示書やセッションの文脈をもとにpromptを作成し、ファイルに書き出す。worktreeの作成からClaude Codeの起動、promptの送信までは `scripts/spawn.sh` が行う。
 
-このskillは複数同時に実行できる。worktree、workspace、agentの名前はいずれもブランチ名に基づいて決まるため、並列に実行しても衝突しない。
+このskillは複数同時に実行できる。worktree、space、agentの名前はいずれもブランチ名に基づいて決まるため、並列に実行しても衝突しない。
 
 ## 引数（すべてオプション）
 
@@ -19,15 +19,13 @@ argument-hint: "[切り出す作業の指定...] [with /command...] [on <machine
 - `with /command` 形式でコマンドを指定すると、prompt内でそのコマンドを呼び出す
   - 例: `/spawn-worktree-task 話していた引数の説明の修正 with /prepare-pr`
   - 複数指定可: `with /command1 /command2`
-- `on <machine>` 形式で herdr machine のラベルかIDを指定すると、そのマシンで起動する（remote mode）
+- `on <machine>` の形式で hc machine の名前を指定すると、そのマシン上で起動する (remote mode)
   - 例: `/spawn-worktree-task 話していた引数の説明の修正 on server`
   - 複数のタスクを別々のマシンに分ける場合は、タスクごとにこのskillを実行する
-- `P1`、`P2`、`P3` のいずれかを指定すると、workspaceにその優先度を付ける。ステップ5で `--priority` に渡す。指定がない場合は、セッションでユーザーが急ぎだと述べた作業をP1、急がないと述べた作業をP3、それ以外をP2とする。
-  - 例: `/spawn-worktree-task 話していた引数の説明の修正 P1`
 
 ## remote mode の前提
 
-- 指定したマシンで herdr server が起動しており、`herdr machine status <machine>` が成功する
+- マシンが hc machine に追加されており、`hc machine ls` で接続済みとして表示される
 - remote でも `$HOME` から同じ相対パスに repository が clone されている
 - remote で gh の認証と Claude Code へのログインが済んでいる
 - 派生元のブランチ（`--source` 指定がなければ origin のデフォルトブランチ）が push 済みである。remote は origin から取得した最新のコミットを起点にするため、手元の未 push のコミットと未 commit の変更は渡らない。必要な場合は起動前に push するか、ユーザーに確認する
@@ -253,22 +251,17 @@ preRunや完了時の手順に以下のコマンドを含める場合は、必�
 ### 5. worktreeの作成とClaude Codeの起動
 
 ```bash
-~/.claude/skills/spawn-worktree-task/scripts/spawn.sh [--pre-run '<preRun>'] [--source <派生元ブランチ>] [--machine <machine>] [--priority <P1|P2|P3>] <branch-name> <promptファイルの絶対パス>
+~/.claude/skills/spawn-worktree-task/scripts/spawn.sh [--pre-run '<preRun>'] [--source <派生元ブランチ>] [--machine <machine>] <branch-name> <promptファイルの絶対パス>
 ```
 
-`--machine` を指定した場合、scriptはSSHでscript自体とpromptファイルをremoteに転送し、remoteの同じパスのrepositoryで以下の処理を実行する。worktreeは `git fetch` で取得した `origin/<派生元ブランチ>` を起点にする。remoteで `twig add` に `--source` は渡さない。
+`--machine` を指定すると、script は自身と prompt ファイルを hc で remote へ転送し、remote 上の同じパスにある repository で次の手順を実行する。worktreeは `git fetch` で取得した `origin/<派生元ブランチ>` を起点にする。remoteで `twig add` に `--source` は渡さない。
 
 scriptは次の処理を行う。
 
 1. `twig add` でworktreeを作成する。`--source` を指定した場合はtwigに渡す
 2. trust dialogが表示されないよう、`~/.claude.json` にworktreeを承認済みとして登録する
-3. `herdr workspace create` で、呼び出し元のrepositoryの配下ではない単独のworkspaceを作成する。フォーカスは呼び出し元に残る
-4. `set-priority.sh` でworkspaceに優先度を付け、優先度順にworkspaceを並び替える。remote modeでは、scriptと一緒に転送した `set-priority.sh` で、remoteのserverのworkspaceを並び替える。
-5. preRunを指定した場合は、workspaceのpaneで実行して終了を待つ
-6. `herdr agent start` でClaude Codeを `--permission-mode auto` で起動する
-7. `herdr agent prompt` でpromptファイルの内容を送る
-
-promptをコマンドの引数 (`claude '<prompt>'`) で渡さないのは、macOSでは端末の1行あたりの入力上限 (1024 byte) を超えるコマンドを `herdr pane run` が拒否するためである。`herdr agent prompt` はbracketed pasteで送るため、この上限を受けない。
+3. preRun が指定されている場合、worktree 内の hc terminal で実行し、終了するまで待機する
+4. hc terminal で `--permission-mode auto` を指定して Claude Code を起動し、prompt ファイルの内容を最初の入力として渡す。この terminal は Herdr アプリ内に独立した space として表示される
 
 ### 6. 結果の報告
 
@@ -276,29 +269,26 @@ promptをコマンドの引数 (`claude '<prompt>'`) で渡さないのは、mac
 
 | status | 意味 | 報告内容 |
 | --- | --- | --- |
-| `started` | Claude Codeにpromptを送った | ブランチ名、workspace、agent名 |
-| `no_herdr` | herdrのpane外で実行した。worktreeの作成までで終了した | worktreeのパスとpromptファイルのパス |
+| `started` | Claude Codeにpromptを送った | ブランチ名、terminal、agent名 |
+| `no_core` | hc の core が起動していない。script は worktree を作成した後で停止した | worktreeのパスとpromptファイルのパス |
 | `pre_run_failed` | preRunが0以外で終了した | 終了コードと画面の末尾 |
 | `agent_not_ready` | Claude Codeの起動を確認できなかった | 画面の末尾 |
 | `error` | 引数の誤り、または途中の command の失敗 | 理由か失敗した command。worktree を作成したあとで失敗した場合は、残った worktree を片付けるか確認する |
-
-優先度を付けられなかった場合も、scriptはClaude Codeを起動し、status行に `priority=failed` を付ける。
-
-`error` の原因が `herdr agent prompt` の場合、promptが届いていないとは限らない。再送する前に `herdr agent read <agent名> --source recent-unwrapped --lines 40` で画面を確認する。
 
 結果は `status=` で始まる行から読み取る。remote modeでは行末に `machine=<machine>` が付く。remote mode固有の `error` の `reason` は次のとおり。
 
 | reason | 意味 |
 | --- | --- |
-| `machine_not_found` | 有効な保存済みのマシンに一致しない |
+| `core_not_running` | このマシンで hc の core が起動していない |
+| `machine_not_found` | hc machine に追加されたどのマシンとも一致しない |
 | `repo_outside_home` | 手元のrepositoryが `$HOME` の外にあり、remoteのパスを決められない |
 | `remote_repo_not_found` | remoteに同じパスのrepositoryが無い |
 
-remote modeで起動したagentへの追加の指示や状態の確認では、すべてのherdrのコマンドに `--machine <machine>` を付ける。agent名とIDはremoteのserverの中で決まり、手元のものとは別である。
+remote mode で起動した agent に追加の指示を出したり、状態を確認したりするには、`<machine>/<agent 名>` として指定する。
 
 ```bash
-herdr --machine <machine> agent read <agent名> --source recent-unwrapped --lines 40
-herdr --machine <machine> agent prompt <agent名> "<追加の指示>"
+hc read --lines 40 <machine>/<agent名>
+hc send <machine>/<agent名> "<追加の指示>"
 ```
 
 ## 例
@@ -315,9 +305,6 @@ herdr --machine <machine> agent prompt <agent名> "<追加の指示>"
 
 # 保存済みのマシン server で起動
 /spawn-worktree-task feat/new-feature on server
-
-# 優先度 P1 で起動
-/spawn-worktree-task feat/new-feature P1
 ```
 
 $ARGUMENTS
