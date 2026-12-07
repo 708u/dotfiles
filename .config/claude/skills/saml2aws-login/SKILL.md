@@ -1,7 +1,7 @@
 ---
 name: saml2aws-login
 description: >-
-  saml2aws login -a gsuite を Browser provider で実行し、AWS の一時認証情報を取得する。herdr の右 pane で実行して Enter を送り続け、Google の認証が必要なときは Ghostty の新しいウィンドウに切り替える。
+  Browser provider で `saml2aws login -a gsuite` を実行し、一時的な AWS 認証情報を取得する。hc terminal でコマンドを実行して Enter を送信し続け、Google 認証が必要な場合は新しい Ghostty ウィンドウに切り替える。
   「saml2aws login」「AWS に login」「aws の認証切れ」「ExpiredToken」「credentials の更新」で使用。
 ---
 
@@ -13,12 +13,12 @@ Google アカウントに passkey を登録していると、GoogleApps provider
 Browser provider は Google の login 状態を `~/.aws/saml2aws/storageState.json` に保存し、次回の起動時に読み込む。
 login 状態が有効なうちは Google の認証画面が省略され、role 選択に進む。
 
-## herdr の pane 内 (`HERDR_ENV=1`) の場合
+## hc の core が起動している場合
 
 script は次の順に login を試す。
 
-1. herdr の右 pane で実行し、role 選択などのプロンプトに Enter を送り続ける。Google の login 状態が有効なら、ユーザーの操作なしで完了する
-2. 一定時間内に login 状態が保存されないときは、Google の認証を待っていると判断して pane を閉じる。herdr の pane から起動した Chrome は macOS の Bluetooth の利用許可を得られず、スマートフォンの passkey を使えないため、Ghostty の新しいウィンドウを開いて実行し直す
+1. hc terminal でコマンドを実行し、role 選択などのプロンプトに対して Enter を送信し続ける。Google の login 状態が有効であれば、ユーザー操作なしで完了する
+2. 一定時間内に login 状態が保存されない場合、script は Google 認証待ちと判定して terminal を終了する。hc terminal から起動した Chrome は Bluetooth を使用する macOS の権限を取得できず、スマートフォンの passkey を使用できないため、script は新しい Ghostty ウィンドウを開いてコマンドを再実行する
 
 ### 1. script を実行する
 
@@ -30,7 +30,7 @@ script は次の順に login を試す。
 - 3 番目の引数に `force` を渡すと、認証情報が有効でも `--force` で取り直す
 
 Ghostty のウィンドウに切り替わる可能性があるため、script を実行するときに、Ghostty のウィンドウが開いたら Chrome の認証と role 選択を行うようユーザーに伝えておく。
-script は login が終わるまで待ち、pane と Ghostty のウィンドウは終了時に自動で閉じる。
+script は login が完了するまで待機し、最後に terminal と Ghostty ウィンドウは自動的に閉じる。
 
 ### 2. 結果を報告する
 
@@ -44,9 +44,9 @@ script は login が終わるまで待ち、pane と Ghostty のウィンドウ�
 
 出力に `status=ghostty_opened` が含まれるときは、Ghostty のウィンドウでユーザーが認証したことを報告に添える。
 
-## herdr の外の場合
+## hc の core が起動していない場合
 
-script は `status=not_herdr` で終了する。
+script は `status=core_not_running` で終了する。
 ユーザーが自分の terminal で次を実行するよう案内する。
 
 ```bash

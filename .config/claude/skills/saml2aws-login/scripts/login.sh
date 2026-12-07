@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # saml2aws の Browser provider で login する。
-# 最初に herdr の右 pane で実行して Enter を送り続け、Google の認証を求められたら Ghostty の新しいウィンドウでの実行に切り替える。
+# 最初に hc の terminal で実行して Enter を送り続け、Google の認証を求められたら Ghostty の新しいウィンドウでの実行に切り替える。
 set -euo pipefail
 
 account="${1:-gsuite}"
@@ -8,8 +8,10 @@ timeout="${2:-300}"
 force="${3:-}"
 auth_wait=20
 
-if [[ "${HERDR_ENV:-}" != 1 ]]; then
-  echo "status=not_herdr"
+# 停止している core はどの hc コマンドでも起動し、その core はこのプロセスの環境変数を以降に開くすべての terminal に引き継ぐ。hc を実行する前に、core が起動していることを確認する。
+core_socket="$HOME/.local/state/herdr-core/default/default.sock"
+if ! bun -e 'const s = require("net").connect(process.argv[1]); s.on("connect", () => process.exit(0)); s.on("error", () => process.exit(1));' "$core_socket" 2>/dev/null; then
+  echo "status=core_not_running"
   exit 2
 fi
 
@@ -25,12 +27,17 @@ if [[ "$force" == force ]]; then
   args+=(--force)
 fi
 
-pane=""
+terminal=""
 work=$(mktemp -d)
-cleanup() {
-  if [[ -n "$pane" ]]; then
-    herdr pane close "$pane" >/dev/null 2>&1 || true
+close_terminal() {
+  if [[ -n "$terminal" ]]; then
+    hc kill "$terminal" >/dev/null 2>&1 || true
+    hc rm "$terminal" >/dev/null 2>&1 || true
+    terminal=""
   fi
+}
+cleanup() {
+  close_terminal
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -55,46 +62,43 @@ report() {
 }
 
 read_screen() {
-  herdr pane read "$pane" --source recent-unwrapped --lines "$1"
+  hc read --lines "$1" "$terminal"
 }
 
-run_in_pane() {
-  pane=$(herdr pane split --current --direction right --cwd "$PWD" --no-focus | jq -r '.result.pane.pane_id // empty')
-  if [[ -z "$pane" ]]; then
-    echo "pane の作成に失敗" >&2
+run_in_terminal() {
+  terminal=$(hc run --bg --no-parent --json --name "saml2aws-login-$$" --cwd "$PWD" -- env "${env_args[@]}" "$saml2aws_bin" "${args[@]}" | jq -r '.address // empty')
+  if [[ -z "$terminal" ]]; then
+    echo "terminal の作成に失敗" >&2
     exit 1
   fi
-  # login 済みのとき saml2aws は何も出力せずに終了するため、終了コードを目印として表示する。
-  # 入力した command 行も画面に残るため、目印は数字が続く形で照合する
-  herdr pane run "$pane" "$(printf '%q ' env "${env_args[@]}" "$saml2aws_bin" "${args[@]}"); echo \"SAML2AWS_EXIT=\$?\"" >/dev/null
 
-  local started=$SECONDS screen code
+  local started=$SECONDS screen info
   while ((SECONDS - started < timeout)); do
     sleep 2
     screen=$(read_screen 60)
-    if code=$(grep -oE 'SAML2AWS_EXIT=[0-9]+' <<<"$screen" | tail -1); then
-      report "$screen" "${code#SAML2AWS_EXIT=}"
+    info=$(hc get "$terminal" --json)
+    if [[ $(jq -r '.state' <<<"$info") == finished ]]; then
+      report "$screen" "$(jq -r '.exit_code // 1' <<<"$info")"
       exit $?
     fi
     # 保存した Google の login 状態が有効なら、browser を開いてすぐに storage state を保存して role 選択に進む。
-    # 保存されないまま auth_wait を過ぎたときは passkey の認証を待っている。pane から起動した Chrome は Bluetooth を使えず
-    # スマートフォンの passkey で認証できないため、pane を閉じて Ghostty での実行に切り替える
+    # 保存されないまま auth_wait を過ぎたときは passkey の認証を待っている。terminal から起動した Chrome は Bluetooth を使えず
+    # スマートフォンの passkey で認証できないため、terminal を終了して Ghostty での実行に切り替える
     if ! grep -q 'saving storage state' <<<"$screen"; then
       if ((SECONDS - started >= auth_wait)); then
-        herdr pane close "$pane" >/dev/null 2>&1 || true
-        pane=""
+        close_terminal
         return 0
       fi
       continue
     fi
-    herdr pane send-keys "$pane" enter >/dev/null
+    hc keys "$terminal" enter >/dev/null
   done
   echo "status=timeout"
   read_screen 15
   exit 1
 }
 
-# herdr のサーバーは launchd から起動されるため、pane から起動した Chrome は macOS の Bluetooth の利用許可を得られない。
+# hc の core は launchd から起動されるため、terminal から起動した Chrome は macOS の Bluetooth の利用許可を得られない。
 # Bluetooth の利用許可を要求できる Ghostty を open -na で起動し、その中で実行する。
 # role 選択のプロンプトに TTY が要るため、出力は pipe ではなく script で記録する
 run_in_ghostty() {
@@ -116,5 +120,5 @@ run_in_ghostty() {
   exit 1
 }
 
-run_in_pane
+run_in_terminal
 run_in_ghostty
