@@ -35,6 +35,7 @@
       "alt-tab"
       "android-studio"
       "appcleaner"
+      "betterdisplay"
       "claude"
       "chrome-remote-desktop-host"
       "cyberduck"
