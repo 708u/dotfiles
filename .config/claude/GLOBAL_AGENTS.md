@@ -202,24 +202,16 @@ twig で扱う主な操作:
 
 ### 作成した worktree を herdr の workspace に表示する
 
-herdr の pane 内 (`HERDR_ENV=1`) で、作成した worktree で Claude Code を起動するときは、次のコマンドを実行してその worktree を repository の workspace 配下に workspace として開き、`.result.root_pane.pane_id` で示される pane で `herdr agent start` を実行する。
+herdr の pane 内 (`HERDR_ENV=1`) で、作成した worktree で Claude Code を起動するときは、次のコマンドを実行してその worktree を独立した workspace として開き、`.result.root_pane.pane_id` で示される pane で `herdr agent start` を実行する。
 
 ```bash
-wt=<worktree>
-label=<label>
-key=$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir)
-parent=$(herdr workspace list | jq -r --arg key "$key" '[.result.workspaces[] | select(.worktree.repo_key == $key and (.worktree.is_linked_worktree | not))][0].workspace_id // empty')
-if [[ -n "$parent" ]]; then src=(--workspace "$parent"); else src=(--cwd "$(dirname "$key")"); fi
-herdr worktree open "${src[@]}" --path "$wt" --label "$label" --no-focus
+herdr workspace create --cwd <worktree> --label <label> --no-focus
 ```
 
-- `herdr worktree open` は、その worktree 内の新しい shell を root pane とする workspace を作成し、呼び出し元の pane は移動しない。自身の session でその worktree の作業を続ける場合は、workspace を開かない。開くと、使われない shell だけを含む workspace が repository の親の配下に残ってしまう。これは subagent が作成した worktree にも当てはまる。subagent は main session の pane 内で実行されるためである
-- worktree の作成方法は問わない。`twig add` のほか、repository の規則で指定された script や `git worktree add` で作成した worktree も対象になる
-- herdr は、worktree がどの workspace から作成されたかを記録しない。main checkout の workspace は、`herdr worktree open` または `herdr worktree create` の source として使用されると、repository のグループに参加して親になる。sidebar には、各グループがグループの最初の workspace の位置に 1 つのブロックとして表示される。具体的には、すべての親が workspace 順に表示され、その後にすべての linked worktree の workspace がインデントされて表示される。そのため、repository に 2 つ以上の親がある場合、どの親から作成されたかに関係なく、すべての子が最後の親の下に表示される
-- source は次のように決まる。`--workspace` を指定した場合は指定した workspace になる。`--cwd` を指定した場合は、それまで親になったことがなくても、一覧の中で親になっているか repository の main checkout を開いている最初の workspace になる。どちらも指定しない場合は、呼び出し元の workspace ではなく TUI で現在選択されている workspace になり、その workspace が linked worktree または別 repository のものであるときはコマンドが失敗する
-- そのため、上のコマンドでは新しい親が増えないように `--workspace` で repository の既存の親を渡し、repository に親がない場合のみ `--cwd` を使っている
-- 新しいタスク用に main checkout で workspace を開いただけでは、その workspace は親にならない。子の workspace はタスクの workspace ではなく repository の親の配下に表示されるため、区別できるように `--label` にタスク名を含む名前を渡す
-- タスクを repository のグループに含めず独立して表示したい場合は、`herdr worktree open` の代わりに `herdr workspace create --cwd <worktree>` を使う。herdr はその workspace を単独で表示する
+- 自分の session で worktree 上の作業を続ける場合は、workspace を開かない。開くと、使われない shell だけを含む workspace が残ってしまう。subagent は main session の pane 内で実行されるため、subagent が作成した worktree にも同じことが当てはまる
+- worktree の作成方法は問わない。`twig add` だけでなく、repository の規則で指定された script や `git worktree add` で作成した worktree にも当てはまる
+- `herdr worktree open` は使わない。repository の親 (main checkout を開いている workspace) からしか worktree を開けず、herdr はすべての子 workspace を作成元の session の下ではなく repository の最後の親の下に表示するため、どの session が作成したか判別できない
+- sidebar で workspace を区別できるよう、`--label` にはタスク名を含む名前を渡す
 
 ### ステージするファイルはパスで指定する
 
