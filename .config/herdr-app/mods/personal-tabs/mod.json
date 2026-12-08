@@ -58,14 +58,6 @@
         "name": "open-space"
       },
       "words": "new space repo ghq"
-    },
-    {
-      "title": "Copy mode",
-      "command": "mod.open",
-      "args": {
-        "name": "copy-mode"
-      },
-      "words": "select scrollback vim"
     }
   ]
 }

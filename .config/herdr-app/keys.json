@@ -27,7 +27,6 @@
     "cmd-shift-l": "layout.switch",
     "cmd-n": "mod.open:open-space",
     "cmd-shift-n": "space.new",
-    "cmd-shift-c": "mod.open:copy-mode",
     "cmd-alt-y": "personal-tabs.yazi",
     "cmd-alt-z": "personal-tabs.zoetrope",
     "cmd-p": "mod.open:picker",
