@@ -7,11 +7,9 @@
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { props, closeOverlay, run, theme, window, exec, checking } from "herdr";
-import type { AsyncContext, Context, Element } from "gpui-kit";
+import type { AsyncContext, Color, Context, Element } from "gpui-kit";
 import type { Props } from "gpui-shell";
 import type { notify } from "herdr";
-
-type Hex = `#${string}`;
 
 type ToastProps = Parameters<typeof notify>[0] & {
   overlay?: string;
@@ -63,7 +61,7 @@ export default class Toast extends View {
   }
 
   render(cx: Context) {
-    const t = theme() as Record<string, Hex>;
+    const t = theme() as Record<string, Color>;
     const p: ToastProps = props() ?? {};
     const login = /^([a-z0-9][a-z0-9_.-]{0,31}) needs login; run hc machine login \1$/.exec(p.body ?? "");
     const command = login ? `hc machine login ${login[1]}` : null;

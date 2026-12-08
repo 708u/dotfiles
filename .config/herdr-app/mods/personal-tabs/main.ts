@@ -3,12 +3,10 @@ import { Button, h_flex, Scrollbar, ScrollHandle } from "gpui-base";
 import { spaces, panes, checking, run, openOverlay, theme, window, shared, setShared, layout, settings, nextCommand } from "herdr";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
 import { runAction } from "./actions.js";
-import type { AsyncContext, Context, Element, ScrollWheelEvent } from "gpui-kit";
+import type { AsyncContext, Color, Context, Element, ScrollWheelEvent } from "gpui-kit";
 import type { Props } from "gpui-shell";
 import type { PaneInfo, SpaceInfo, TabInfo } from "herdr";
 import type { LayoutNode } from "./sidebar.js";
-
-type Hex = `#${string}`;
 
 
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
@@ -41,7 +39,7 @@ function mix(background: string, foreground: string, weight: number) {
     const base = parseInt(background.slice(i, i + 2), 16);
     const ink = parseInt(foreground.slice(i, i + 2), 16);
     return Math.round(base + (ink - base) * weight).toString(16).padStart(2, "0");
-  }).join("") as Hex;
+  }).join("") as Color;
 }
 
 function shownPanel(panel: LayoutNode, body: LayoutNode) {
@@ -175,7 +173,7 @@ export default class Tabs extends View {
   }
 
   render(cx: Context) {
-    const t = theme() as Record<string, Hex>;
+    const t = theme() as Record<string, Color>;
     const space = spaces().find(p => p.active);
     const shown = space?.tabs ?? [];
     const active = shown.findIndex(tab => tab.active);
@@ -222,9 +220,9 @@ export default class Tabs extends View {
     // A full-screen program that paints its own background (black, say) fills the sheet under the
     // active tab: the tab takes that color too, so it still reads as part of the sheet.
     const onSheet = allPanes.filter(p => p.tab === selected);
-    const sheetColor = (onSheet.find(p => p.zoomed) ?? (onSheet.length === 1 ? onSheet[0] : null))?.program_background as Hex ?? null;
-    const sheetInk = (sheetColor && inkOn(sheetColor)) as Hex;
-    const closeInk = (sheetColor && mix(sheetColor, sheetInk, 0.78)) as Hex;
+    const sheetColor = (onSheet.find(p => p.zoomed) ?? (onSheet.length === 1 ? onSheet[0] : null))?.program_background as Color ?? null;
+    const sheetInk = (sheetColor && inkOn(sheetColor)) as Color;
+    const closeInk = (sheetColor && mix(sheetColor, sheetInk, 0.78)) as Color;
     const foot = (side: string) => svg(`mods/personal-tabs/foot-${side}.svg`).size(9).absolute().bottom(0).text_color(sheetColor ?? t.background);
     const item = (c: TabInfo, i: number) => {
       const lead = allPanes.find(p => p.tab === c.id && p.program?.agent) ?? allPanes.find(p => p.tab === c.id);
