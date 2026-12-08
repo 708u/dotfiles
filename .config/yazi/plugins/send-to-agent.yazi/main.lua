@@ -58,6 +58,45 @@ local function herdr(args)
 	end
 end
 
+-- hc には Enter を押さずにテキストを入力する手段がないため、クリップボード経由で起動元の terminal にテキストをペーストし、その後クリップボードに以前入っていたテキストを戻す。
+local PASTE = [[
+export LC_ALL=en_US.UTF-8
+target=$1 self=$2 text=$3 newline=$4
+tpane=$(herdr-app ls | jq -r --arg t "$target" 'first(.. | objects | select(.terminal? == $t) | .pane) // empty')
+if [ -z "$tpane" ]; then
+	echo "起動元の terminal が見つからない: $target" >&2
+	exit 1
+fi
+if [ "$newline" = 1 ]; then
+	herdr-app do terminal.send_key "$(jq -nc --arg t "$target" '{keys: "shift-enter", terminal: $t}')" >/dev/null || exit 1
+fi
+saved=$(pbpaste; echo x)
+saved=${saved%x}
+printf '%s' "$text" | pbcopy
+herdr-app do pane.focus --terminal "$target" >/dev/null
+# 他の terminal にテキストが入力されないよう、フォーカスが起動元の terminal に移ったことを確認してからペーストする。
+if [ "$(herdr-app status | jq -r .focused_pane)" = "$tpane" ]; then
+	herdr-app do terminal.paste >/dev/null
+	ok=$?
+else
+	echo "起動元の terminal に focus を移せなかったため、ペーストを中止した" >&2
+	ok=1
+fi
+[ -n "$self" ] && herdr-app do pane.focus --terminal "$self" >/dev/null
+printf '%s' "$saved" | pbcopy
+exit $ok
+]]
+
+local function paste_to(source, text, newline)
+	local args = { "-c", PASTE, "sh", source, os.getenv("HC_TERMINAL_ID") or "", text, newline and "1" or "0" }
+	local output, err = Command("sh"):arg(args):output()
+	if not output then
+		return "sh を実行できない: " .. tostring(err)
+	elseif not output.status.success then
+		return output.stderr
+	end
+end
+
 function M:entry(job)
 	if job.args[1] == "list" then
 		return show_list()
@@ -67,8 +106,10 @@ function M:entry(job)
 
 	-- herdr の custom command から起動したときだけ、起動元の pane の ID が渡される
 	local pane = os.getenv("HERDR_ACTIVE_PANE_ID")
-	if not pane then
-		return notify("herdr の custom command の外では送り先の pane がない", "warn")
+	-- NOTE: herdr-app の prefix mod は、pane ID の代わりに起動元の terminal のアドレスを渡す。herdr-app とクリップボードはこのコンピュータ上でのみアクセスできるため、この処理はこのコンピュータ上の pane に対してのみ行われる。
+	local source = os.getenv("HERDR_APP_SOURCE_TERMINAL")
+	if not pane and not source then
+		return notify("送り先の pane が渡されていない", "warn")
 	end
 
 	local paths = targets()
@@ -84,7 +125,7 @@ function M:entry(job)
 		return
 	end
 
-	local base = os.getenv("HERDR_ACTIVE_PANE_CWD")
+	local base = os.getenv("HERDR_ACTIVE_PANE_CWD") or os.getenv("HERDR_APP_SOURCE_CWD")
 	local mentions = {}
 	for i, path in ipairs(paths) do
 		mentions[i] = "@" .. relative(path, base)
@@ -95,15 +136,22 @@ function M:entry(job)
 	end
 
 	-- 2 件目からは Shift+Enter で改行し、コメントを 1 行ずつ並べる。Enter は agent への送信になるため使わない
-	if #sent_entries() > 0 then
-		local err = herdr({ "pane", "send-keys", pane, "shift+enter" })
+	if source and not pane then
+		local err = paste_to(source, text, #sent_entries() > 0)
 		if err then
 			return notify(err, "error")
 		end
-	end
-	local err = herdr({ "pane", "send-text", pane, text })
-	if err then
-		return notify(err, "error")
+	else
+		if #sent_entries() > 0 then
+			local err = herdr({ "pane", "send-keys", pane, "shift+enter" })
+			if err then
+				return notify(err, "error")
+			end
+		end
+		local err = herdr({ "pane", "send-text", pane, text })
+		if err then
+			return notify(err, "error")
+		end
 	end
 
 	-- 続けて別のファイルにコメントできるよう yazi は閉じない。agent への送信は入力欄で確認してから行う
