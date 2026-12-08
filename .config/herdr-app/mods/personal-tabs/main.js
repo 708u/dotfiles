@@ -1,6 +1,6 @@
 import { View, div, svg, image } from "gpui-kit";
 import { Button, h_flex, Scrollbar, ScrollHandle } from "gpui-base";
-import { spaces, panes, checking, run, openOverlay, theme, window, shared, setShared, layout, settings, exec, home, readTextFile, nextCommand } from "herdr";
+import { spaces, panes, checking, run, openOverlay, theme, window, shared, setShared, layout, settings, nextCommand } from "herdr";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
 import { runAction } from "./actions.js";
 
@@ -38,25 +38,6 @@ function mix(background, foreground, weight) {
   }).join("");
 }
 
-// Same thresholds as the Claude Code statusline.
-const rateColor = (pct) => pct < 50 ? "#98c379" : pct < 80 ? "#e5c07b" : "#e06c75";
-const LIMIT_LABELS = ["5h", "7d", "Fable"];
-
-// The statusline writes limits.tsv under XDG_CACHE_HOME, which only the user's shell knows.
-async function limitsPath() {
-  if (checking()) return `${home()}/.cache/claude-statusline/limits.tsv`;
-  const r = await exec("sh", ["-c", 'printf %s "${XDG_CACHE_HOME:-$HOME/.cache}"']);
-  return `${r.stdout || home() + "/.cache"}/claude-statusline/limits.tsv`;
-}
-
-// Rounded to 5 minutes like the statusline, to absorb /usage dropping the seconds.
-function resetLabel(epoch) {
-  const at = new Date(Math.floor((epoch + 150) / 300) * 300 * 1000);
-  const pad = (n) => String(n).padStart(2, "0");
-  const time = `${pad(at.getHours())}:${pad(at.getMinutes())}`;
-  return at.toDateString() === new Date().toDateString() ? time : `${pad(at.getMonth() + 1)}/${pad(at.getDate())} ${time}`;
-}
-
 function shownPanel(panel, body) {
   return panel && !panel.hidden ? body?.active ?? null : null;
 }
@@ -74,9 +55,6 @@ export default class Tabs extends View {
     this.pressed = null;
     this.scroll = ScrollHandle.new();
     this.swipe = { acc: 0, steps: 0, at: 0, last: 0 };
-    this.limits = null;
-    this.statusWidths = {};
-    this.startLimits(cx);
     // keys.json and the palette send personal-tabs.<action> here: a mod command only
     // reaches a shown copy, and unlike the sidebar the tab bar is never hidden.
     if (!checking()) cx.spawn(async (cx) => {
@@ -85,74 +63,6 @@ export default class Tabs extends View {
         cx.notify();
       }
     });
-  }
-
-  loadLimits(cx) {
-    cx.spawn(async (cx) => {
-      this.limitsFile ??= await limitsPath();
-      const text = await readTextFile(this.limitsFile).catch(() => null);
-      this.limits = text?.trim() ? text.trim().split(/\s+/) : null;
-      cx.notify();
-    });
-  }
-
-  // Polling stops while the window is hidden; render starts it again.
-  startLimits(cx) {
-    this.limitsTimer?.cancel();
-    this.loadLimits(cx);
-    if (checking()) return;
-    this.limitsTimer = cx.timer.every(60000, (cx) => {
-      if (window()?.visible === false) {
-        this.limitsTimer?.cancel();
-        this.limitsTimer = null;
-        return;
-      }
-      this.loadLimits(cx);
-    });
-  }
-
-  measure(key, width, cx) {
-    if (this.statusWidths[key] === width) return;
-    this.statusWidths[key] = width;
-    cx.notify();
-  }
-
-  // Lives in the space left of the panel buttons and never takes room from the tabs:
-  // segments that don't fit are dropped, the least important first.
-  statusArea(t) {
-    const items = [];
-    const v = this.limits;
-    if (v) LIMIT_LABELS.forEach((name, i) => {
-      const pct = /^\d+$/.test(v[i * 2] ?? "") ? Number(v[i * 2]) : null;
-      const reset = /^\d+$/.test(v[i * 2 + 1] ?? "") ? Number(v[i * 2 + 1]) : null;
-      items.push({ key: name, el: h_flex().gap(4).items_center().text_color(t.muted)
-        .child(name)
-        .child(pct === null ? div().child("-") : div().text_color(rateColor(pct)).child(`${pct}%`))
-        .when(reset !== null, el => el.child(div().child(`↻${resetLabel(reset)}`))) });
-    });
-    const room = this.statusArea_width ?? Infinity;
-    const sep = this.statusWidths.sep ?? 0;
-    const need = list => list.reduce((sum, item) => sum + (this.statusWidths[item.key] ?? 0), 0) + sep * Math.max(0, list.length - 1);
-    let shown = items;
-    while (shown.length && need(shown) > room) {
-      const drop = ["Fable", "7d", "5h"].find(key => shown.some(item => item.key === key));
-      shown = shown.filter(item => item.key !== drop);
-    }
-    const row = [];
-    shown.forEach((item, i) => {
-      if (i > 0) row.push(div().id(`status-sep-${i}`).flex_none().px(6).text_color(t.dim)
-        .on_size_change(({ width }, cx) => this.measure("sep", width, cx)).child("│"));
-      row.push(div().id(`status-${item.key}`).flex_none().whitespace_nowrap().on_size_change(({ width }, cx) => this.measure(item.key, width, cx)).child(item.el));
-    });
-    return div().id("status-area").relative().flex_1().min_w(0).h(TAB_HEIGHT).self_end().overflow_hidden()
-      .on_size_change(({ width }, cx) => {
-        // Right padding of the row inside.
-        const room = Math.max(0, width - 10 * settings().zoom);
-        if (room === this.statusArea_width) return;
-        this.statusArea_width = room;
-        cx.notify();
-      })
-      .child(h_flex().absolute().top(0).bottom(0).right(10).items_center().flex_nowrap().text_size(12).children(row));
   }
 
   savePanel(space, value) {
@@ -250,7 +160,6 @@ export default class Tabs extends View {
 
   render(cx) {
     const t = theme();
-    if (!this.limitsTimer && window()?.visible) this.startLimits(cx);
     const space = spaces().find(p => p.active);
     const shown = space?.tabs ?? [];
     const active = shown.findIndex(tab => tab.active);
@@ -370,7 +279,7 @@ export default class Tabs extends View {
         .when(shown.length > 0, el => el.child(Scrollbar.horizontal("tab-scroll").viewport_from_layout().absolute().top(6).left(0).right(0).h(9))))
       .child(div().h(TAB_HEIGHT).self_end().flex_none().flex().items_center()
         .child(button("tab-new", svg("mods/workspace-chrome/plus.svg").size(15), "New tab", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }))))
-      .child(this.statusArea(t))
+      .child(div().flex_1().min_w(0))
       .child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
         .when(panelIcons && enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
         .when(panelIcons && enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))

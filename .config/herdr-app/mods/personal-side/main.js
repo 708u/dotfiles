@@ -4,6 +4,7 @@ import { agents, checking, focused, keys, layout, openOverlay, props, run, setSh
 import { AgentList, groupedBySpace } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
 import { SpaceList } from "./spaces.js";
+import { UsageList } from "./usage.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, sidebarMode, rememberWidth, toggleSidebar } from "./sidebar.js";
 
 export default class SheetSide extends View {
@@ -19,6 +20,8 @@ export default class SheetSide extends View {
       if (persist) cx.timer.every(250, () => this.trackPane());
     } else if (this.part === "agents") {
       this.agents = new AgentList(cx, persist);
+    } else if (this.part === "usage") {
+      this.usage = new UsageList(cx);
     }
   }
 
@@ -156,7 +159,7 @@ export default class SheetSide extends View {
           .on_click(toggleSidebar).child("»"))));
   }
 
-  render() {
+  render(cx) {
     const t = theme();
     if (this.menu) return this.menu.render(t);
     const root = layout();
@@ -168,6 +171,10 @@ export default class SheetSide extends View {
       case "top": return this.top(t, narrow, window()?.platform === "macos", width);
       case "foot": return this.footer(t, narrow);
       case "agents": return this.agents ? this.agentList(t, narrow) : div().size_full();
+      case "usage":
+        if (!this.usage) return div().size_full();
+        if (!this.usage.running() && window()?.visible) this.usage.start(cx);
+        return this.usage.render(t, narrow, this.heading(t, "Subscription usage"));
       default:
         if (this.spaces?.persist) this.trackPane();
         return this.spaces ? this.spaceList(t, narrow, window()?.platform === "macos", width) : div().size_full();

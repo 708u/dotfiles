@@ -1,0 +1,189 @@
+import { div, image, svg } from "gpui-kit";
+import { h_flex, v_flex } from "gpui-base";
+import { checking, exec, home, readTextFile, run, settings, window } from "herdr";
+
+// Each Claude Code account is a CLAUDE_CONFIG_DIR under HOME; null is the default one.
+const ACCOUNTS = [
+  { label: "Account 1", dir: null },
+  { label: "Account 2", dir: ".claude-account2" },
+];
+// NOTE: same columns, in the same order, as statusline.sh writes to the cache.
+const LIMITS = [
+  { key: "5h", label: "Session" },
+  { key: "7d", label: "Weekly" },
+  { key: "Fable", label: "Weekly · Fable" },
+];
+const BLOCK = "sidebar-usage";
+const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+
+// Same thresholds as the Claude Code statusline; below the first the bar stays neutral.
+const rateColor = (pct) => pct < 50 ? "#98c379" : pct < 80 ? "#e5c07b" : "#e06c75";
+
+// Rounded to 5 minutes like the statusline, to absorb /usage dropping the seconds.
+const rounded = (epoch) => Math.floor((epoch + 150) / 300) * 300;
+
+function resetAt(epoch) {
+  const at = new Date(rounded(epoch) * 1000);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${at.getMonth() + 1}/${at.getDate()} ${pad(at.getHours())}:${pad(at.getMinutes())}`;
+}
+
+function resetIn(epoch) {
+  const minutes = Math.round((rounded(epoch) - Date.now() / 1000) / 60);
+  if (minutes <= 0) return "Resets soon";
+  const d = Math.floor(minutes / 1440), h = Math.floor(minutes % 1440 / 60), m = minutes % 60;
+  return `Resets in ${d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`}`;
+}
+
+// NOTE: statusline.sh names the cache after the config folder, without its leading dot.
+const cacheName = (account) => `limits-${(account.dir ?? ".claude").replace(/^\./, "")}.tsv`;
+// Claude Code keeps the default account's state beside its folder, not inside it.
+const stateFile = (account) => account.dir ? `${home()}/${account.dir}/.claude.json` : `${home()}/.claude.json`;
+
+// The statusline writes the cache under XDG_CACHE_HOME, which only the user's shell knows.
+async function cacheDir() {
+  if (checking()) return `${home()}/.cache/claude-statusline`;
+  const r = await exec("sh", ["-c", 'printf %s "${XDG_CACHE_HOME:-$HOME/.cache}"']);
+  return `${r.stdout || home() + "/.cache"}/claude-statusline`;
+}
+
+// The statusline only refreshes the account its session runs on: this refreshes every
+// account, so one with no session open stays current. A fresh cache returns at once
+// unless forced.
+function refresh(account, force) {
+  const env = account.dir ? [`CLAUDE_CONFIG_DIR=${home()}/${account.dir}`] : ["-u", "CLAUDE_CONFIG_DIR"];
+  return exec("env", [...env, `${home()}/.claude/statusline.sh`, "--refresh-usage", ...(force ? ["--force"] : [])], { timeout: 60000 });
+}
+
+// The sign-in's plan and email, as "/status" shows them.
+async function profile(account) {
+  const r = await exec("jq", ["-c", ".oauthAccount // {} | {email: .emailAddress, type: .organizationType}", stateFile(account)]);
+  if (r.code !== 0) return null;
+  const { email, type } = JSON.parse(r.stdout);
+  const plan = type?.replace(/^claude_/, "").replace(/^./, c => c.toUpperCase()) ?? null;
+  return { email: email ?? null, plan };
+}
+
+function parse(text) {
+  const v = text?.trim() ? text.trim().split(/\s+/) : [];
+  const num = (s) => /^\d+$/.test(s ?? "") ? Number(s) : null;
+  return LIMITS.map((limit, i) => ({ ...limit, pct: num(v[i * 2]), reset: num(v[i * 2 + 1]) }));
+}
+
+export class UsageList {
+  constructor(cx) {
+    this.accounts = ACCOUNTS.map(account => ({ ...account, limits: parse(null), failed: false, profile: null }));
+    this.refreshing = false;
+    this.start(cx);
+  }
+
+  // Polling stops while the window is hidden; render starts it again.
+  start(cx) {
+    this.timer?.cancel();
+    this.timer = null;
+    this.load(cx, false);
+    if (checking()) return;
+    this.timer = cx.timer.every(60000, (cx) => {
+      if (window()?.visible === false) {
+        this.timer?.cancel();
+        this.timer = null;
+        return;
+      }
+      this.load(cx, false);
+    });
+  }
+
+  // Shows the cache first: a refresh runs Claude Code and takes seconds.
+  load(cx, force) {
+    if (this.refreshing) return;
+    this.refreshing = true;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        this.dir ??= await cacheDir();
+        const read = () => Promise.all(this.accounts.map(async account => {
+          account.limits = parse(await readTextFile(`${this.dir}/${cacheName(account)}`).catch(() => null));
+        }));
+        await read();
+        cx.notify();
+        if (checking()) return;
+        await Promise.all(this.accounts.map(async account => {
+          account.profile = await profile(account).catch(() => null) ?? account.profile;
+          const r = await refresh(account, force).catch(() => null);
+          account.failed = r?.code !== 0;
+        }));
+        await read();
+      } finally {
+        this.refreshing = false;
+        cx.notify();
+      }
+    });
+  }
+
+  running() {
+    return Boolean(this.timer);
+  }
+
+  // The block takes the height of what it shows, at any zoom and in the rail.
+  fit(height) {
+    const px = Math.ceil(height / settings().zoom);
+    if (checking() || Math.abs(px - (this.height ?? 0)) < 1) return;
+    this.height = px;
+    run("layout.resize", { id: BLOCK, px });
+  }
+
+  limitRow(t, id, limit) {
+    const { label, pct, reset } = limit;
+    const fill = pct === null ? null : pct < 50 ? t.muted : rateColor(pct);
+    return v_flex().id(id).gap(5).when(reset !== null, el => el.tooltip(`Resets ${resetAt(reset)}`))
+      .child(h_flex().gap(8).items_center().whitespace_nowrap()
+        .child(div().flex_none().text_color(t.muted).child(label))
+        .child(div().flex_1().min_w(0).truncate().text_right().text_size(11.5).text_color(t.dim)
+          .child(reset === null ? "" : resetIn(reset)))
+        .child(div().flex_none().w(34).text_right().font_medium().text_color(pct === null ? t.dim : t.foreground)
+          .child(pct === null ? "-" : `${pct}%`)))
+      .child(div().w_full().h(4).rounded(2).bg(t.hover)
+        .when(pct !== null, el => el.child(div().h_full().rounded(2).bg(fill).w(`${Math.min(pct, 100)}%`))));
+  }
+
+  account(t, account, i) {
+    const p = account.profile;
+    return v_flex().gap(9).py(10).when(i > 0, el => el.border_t(1).border_color(t.border))
+      .child(h_flex().id(`usage-account-${i}`).gap(7).items_center().whitespace_nowrap()
+        .when(account.failed, el => el.tooltip("Could not refresh: showing the last values"))
+        .child(image("icons/claude.svg").size(15).flex_none())
+        .child(div().flex_none().font_medium().text_color(t.foreground).child("Claude"))
+        .when(Boolean(p?.plan), el => el.child(div().flex_none().px(6).rounded_full().border_1().border_color(t.border)
+          .text_size(11).text_color(t.muted).child(p.plan)))
+        .child(div().flex_1().min_w(0).truncate().text_right().text_size(11.5)
+          .text_color(account.failed ? t.blocked : t.dim).child(p?.email ?? account.label)))
+      .children(account.limits.map((limit, j) => this.limitRow(t, `usage-${i}-${j}`, limit)));
+  }
+
+  // A rail has room for one number an account: the limit closest to running out.
+  narrow(t) {
+    return v_flex().w_full().items_center().gap(4).py(8).border_t(1).border_color(t.border).text_size(11.5)
+      .on_size_change(({ height }) => this.fit(height))
+      .children(this.accounts.map((account, i) => {
+        const known = account.limits.filter(l => l.pct !== null);
+        const top = known.length ? Math.max(...known.map(l => l.pct)) : null;
+        const tip = [account.profile?.email ?? account.label, ...account.limits.map(l => `${l.label} ${l.pct === null ? "-" : `${l.pct}%`}`)].join(" · ");
+        return div().id(`usage-rail-${i}`).tooltip(tip).font_medium()
+          .text_color(top === null ? t.dim : rateColor(top)).child(top === null ? "-" : `${top}%`);
+      }));
+  }
+
+  render(t, narrow, heading) {
+    if (narrow) return this.narrow(t);
+    const reload = this.refreshing
+      ? div().size(26).flex_none().flex().items_center().justify_center().text_size(13).text_color(t.dim).frames(SPINNER, 80)
+      : h_flex().id("sheet-usage-refresh").size(26).flex_none().items_center().justify_center().rounded(7)
+        .text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().tooltip("Refresh usage")
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => this.load(cx, true))
+        .child(svg("mods/personal-side/refresh.svg").size(14));
+    return v_flex().w_full().px(16).pb(2).border_t(1).border_color(t.border).text_size(12.5)
+      .on_size_change(({ height }) => this.fit(height))
+      .child(heading.mx(-8).child(reload))
+      .children(this.accounts.map((account, i) => this.account(t, account, i)));
+  }
+}
