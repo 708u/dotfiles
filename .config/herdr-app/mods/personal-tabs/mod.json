@@ -4,5 +4,68 @@
   "cloned_from": {
     "name": "sheet-tabs",
     "version": "0.1.20"
-  }
+  },
+  "palette": [
+    {
+      "title": "Go to last pane",
+      "command": "personal-tabs.last-pane",
+      "words": "previous recent"
+    },
+    {
+      "title": "Next pane in tab",
+      "command": "personal-tabs.next-pane",
+      "words": "cycle"
+    },
+    {
+      "title": "Previous pane in tab",
+      "command": "personal-tabs.prev-pane",
+      "words": "cycle"
+    },
+    {
+      "title": "Open yazi",
+      "command": "personal-tabs.yazi",
+      "words": "files file manager"
+    },
+    {
+      "title": "Open zoetrope",
+      "command": "personal-tabs.zoetrope",
+      "words": "zoe transcript claude"
+    },
+    {
+      "title": "Set space priority P1",
+      "command": "personal-tabs.priority-p1",
+      "words": "priority"
+    },
+    {
+      "title": "Set space priority P2",
+      "command": "personal-tabs.priority-p2",
+      "words": "priority"
+    },
+    {
+      "title": "Set space priority P3",
+      "command": "personal-tabs.priority-p3",
+      "words": "priority"
+    },
+    {
+      "title": "Clear space priority",
+      "command": "personal-tabs.priority-none",
+      "words": "priority"
+    },
+    {
+      "title": "Open space from repository",
+      "command": "mod.open",
+      "args": {
+        "name": "open-space"
+      },
+      "words": "new space repo ghq"
+    },
+    {
+      "title": "Copy mode",
+      "command": "mod.open",
+      "args": {
+        "name": "copy-mode"
+      },
+      "words": "select scrollback vim"
+    }
+  ]
 }

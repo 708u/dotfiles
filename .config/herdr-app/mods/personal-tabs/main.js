@@ -1,7 +1,8 @@
 import { View, div, svg, image } from "gpui-kit";
 import { Button, h_flex, Scrollbar, ScrollHandle } from "gpui-base";
-import { spaces, panes, checking, run, openOverlay, theme, window, shared, setShared, layout, settings, exec, home, readTextFile } from "herdr";
+import { spaces, panes, checking, run, openOverlay, theme, window, shared, setShared, layout, settings, exec, home, readTextFile, nextCommand } from "herdr";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
+import { runAction } from "./actions.js";
 
 
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
@@ -76,6 +77,14 @@ export default class Tabs extends View {
     this.limits = null;
     this.statusWidths = {};
     this.startLimits(cx);
+    // keys.json and the palette send personal-tabs.<action> here: a mod command only
+    // reaches a shown copy, and unlike the sidebar the tab bar is never hidden.
+    if (!checking()) cx.spawn(async (cx) => {
+      for (;;) {
+        await runAction(await nextCommand());
+        cx.notify();
+      }
+    });
   }
 
   loadLimits(cx) {

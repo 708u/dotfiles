@@ -1,7 +1,5 @@
 {
   "global": {
-    "ctrl-a": "mod.open:prefix",
-    "cmd-j": "mod.open:prefix",
     "cmd-q": "app.quit",
     "cmd-h": "app.hide",
     "cmd-alt-h": "app.hide_others",
@@ -16,8 +14,22 @@
     "cmd-alt-[": "space.prev",
     "cmd-]": "agent.next",
     "cmd-[": "agent.prev",
+    "cmd-j": "agent.select:1",
+    "cmd-alt-1": "agent.select:1",
+    "cmd-alt-2": "agent.select:2",
+    "cmd-alt-3": "agent.select:3",
+    "cmd-alt-4": "agent.select:4",
+    "cmd-alt-5": "agent.select:5",
+    "cmd-alt-6": "agent.select:6",
+    "cmd-alt-7": "agent.select:7",
+    "cmd-alt-8": "agent.select:8",
+    "cmd-alt-9": "agent.select:9",
     "cmd-shift-l": "layout.switch",
-    "cmd-n": "space.new",
+    "cmd-n": "mod.open:open-space",
+    "cmd-shift-n": "space.new",
+    "cmd-shift-c": "mod.open:copy-mode",
+    "cmd-alt-y": "personal-tabs.yazi",
+    "cmd-alt-z": "personal-tabs.zoetrope",
     "cmd-p": "mod.open:picker",
     "cmd-shift-p": "app.palette",
     "cmd-,": "app.settings",
@@ -29,10 +41,15 @@
     "cmd-alt-right": "pane.go:right",
     "cmd-alt-up": "pane.go:up",
     "cmd-alt-down": "pane.go:down",
+    "cmd-shift-j": "personal-tabs.last-pane",
     "cmd-alt-shift-left": "pane.swap:left",
     "cmd-alt-shift-right": "pane.swap:right",
     "cmd-alt-shift-up": "pane.swap:up",
     "cmd-alt-shift-down": "pane.swap:down",
+    "cmd-ctrl-left": "pane.resize:left",
+    "cmd-ctrl-right": "pane.resize:right",
+    "cmd-ctrl-up": "pane.resize:up",
+    "cmd-ctrl-down": "pane.resize:down",
     "f2": "tab.rename",
     "shift-f2": "space.rename",
     "cmd-/": "app.help",
@@ -73,9 +90,5 @@
     "cmd-left": "send:\u0001",
     "cmd-right": "send:\u0005",
     "cmd-backspace": "send:\u0015"
-  },
-  "mod:prefix": {
-    "ctrl-a": "prefix.key:ctrl-a",
-    "cmd-j": "prefix.key:cmd-j"
   }
 }
