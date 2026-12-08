@@ -17,7 +17,7 @@ const BLOCK = "sidebar-usage";
 const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 // Same thresholds as the Claude Code statusline; below the first the bar stays neutral.
-const rateColor = (pct) => pct < 50 ? "#98c379" : pct < 80 ? "#e5c07b" : "#e06c75";
+export const rateColor = (pct) => pct < 50 ? "#98c379" : pct < 80 ? "#e5c07b" : "#e06c75";
 
 // Rounded to 5 minutes like the statusline, to absorb /usage dropping the seconds.
 const rounded = (epoch) => Math.floor((epoch + 150) / 300) * 300;

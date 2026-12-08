@@ -5,6 +5,7 @@ import { AgentList, groupedBySpace } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
 import { SpaceList } from "./spaces.js";
 import { UsageList } from "./usage.js";
+import { MachineStats } from "./machine.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, sidebarMode, rememberWidth, toggleSidebar } from "./sidebar.js";
 
 export default class SheetSide extends View {
@@ -22,6 +23,8 @@ export default class SheetSide extends View {
       this.agents = new AgentList(cx, persist);
     } else if (this.part === "usage") {
       this.usage = new UsageList(cx);
+    } else if (this.part === "status") {
+      this.machine = new MachineStats(cx);
     }
   }
 
@@ -175,6 +178,10 @@ export default class SheetSide extends View {
         if (!this.usage) return div().size_full();
         if (!this.usage.running() && window()?.visible) this.usage.start(cx);
         return this.usage.render(t, narrow, this.heading(t, "Subscription usage"));
+      case "status":
+        if (!this.machine) return div().size_full();
+        if (!this.machine.running() && window()?.visible) this.machine.start(cx);
+        return this.machine.render(t, cx);
       default:
         if (this.spaces?.persist) this.trackPane();
         return this.spaces ? this.spaceList(t, narrow, window()?.platform === "macos", width) : div().size_full();
