@@ -99,7 +99,7 @@ function glyph(status) {
 // The most urgent agent state in a space, drawn with the marks the Agents list uses.
 function stateMark(t, status) {
   const slot = h_flex().w(15).flex_none().items_center().justify_center();
-  if (status === "working") return slot.child(svg("mods/workspace-chrome/spinner.svg").size(12).text_color(t.working).spin(900));
+  if (status === "working") return slot.child(svg("mods/personal-side/spinner.svg").size(12).text_color(t.working).spin(1400));
   if (status === "blocked") return slot.child(h_flex().size(14).items_center().justify_center().rounded(4)
     .bg(t.blocked + "26").text_color(t.blocked).text_size(10.5).font_semibold().child("!"));
   const dot = div().size(7).rounded_full();
