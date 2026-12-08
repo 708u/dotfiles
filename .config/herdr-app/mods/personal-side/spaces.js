@@ -1,7 +1,7 @@
 // Workspace spaces adapted from Herdr's shipped spaces mod. Worktrees sit under their checkout,
 // grouped by machine when more than one is known, and by priority within a machine. After a
 // space's name, its priority, then the repo its first terminal is in now, only where unusual:
-// branch, ahead/behind. Agent state lives in the agents list, not here. Click to
+// branch, ahead/behind. Its mark is the most urgent state of its agents. Click to
 // switch, right-click for its menu, drag to reorder.
 
 import { div, svg } from "gpui-kit";
@@ -94,6 +94,18 @@ const EMOJI = /^(?:[#*0-9]\uFE0F?\u20E3|\p{Regional_Indicator}{2}|(?:\p{Emoji_Pr
 // A space speaks up only when something in it needs you.
 function glyph(status) {
   return status === "blocked" || status === "done" ? "●" : "·";
+}
+
+// The most urgent agent state in a space, drawn with the marks the Agents list uses.
+function stateMark(t, status) {
+  const slot = h_flex().w(15).flex_none().items_center().justify_center();
+  if (status === "working") return slot.child(svg("mods/workspace-chrome/spinner.svg").size(12).text_color(t.working).spin(900));
+  if (status === "blocked") return slot.child(h_flex().size(14).items_center().justify_center().rounded(4)
+    .bg(t.blocked + "26").text_color(t.blocked).text_size(10.5).font_semibold().child("!"));
+  const dot = div().size(7).rounded_full();
+  if (status === "done") return slot.child(dot.bg(t.done));
+  if (status === "idle") return slot.child(dot.border(1.5).border_color(t.idle ?? t.dim));
+  return slot.child(div().size(3).rounded_full().bg(t.dim));
 }
 
 function tone(t, status) {
@@ -602,18 +614,17 @@ export class SpaceList {
         h_flex()
           .gap(9)
           .items_center()
-          .when(Boolean(tree), el => el.pl(22).child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))
+          .when(Boolean(tree), el => el.pl(22))
           .when(!tree && letters, el => el.child(letterMark(w.name, fill, 18, 10.5)))
-          .when(!tree && !letters, el => el.child(h_flex().w(15).flex_none().items_center().justify_center()
-            .child(emoji ? div().text_size(13).child(emoji) : div().size(9).rounded(3).bg(fill))))
+          .when(Boolean(tree) || !letters, el => el.child(stateMark(t, w.status)))
           .child(h_flex().flex_initial().min_w(SIDE_MIN).gap(5).items_center()
-            .child(div().min_w(0).truncate().text_color(on ? t.foreground : t.muted).child(emoji && !tree ? w.name.slice(emoji.length).trimStart() : w.name))
+            .child(div().min_w(0).truncate().text_color(on ? t.foreground : t.muted).child(emoji && !tree && letters ? w.name.slice(emoji.length).trimStart() : w.name))
             .when(Boolean(priority), el => el.child(div().flex_none().text_size(11.5).font_bold()
               .text_color(PRIORITY_COLORS[priority]).child(priority))))
           .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1()),
       )
       // Under the name, where the mark and its gap end.
-      .when(Boolean(topic), el => el.child(div().pl(tree ? 44 : letters ? 27 : 24).truncate()
+      .when(Boolean(topic), el => el.child(div().pl(tree ? 46 : letters ? 27 : 24).truncate()
         .text_size(12.5).font_bold().text_color(on ? t.foreground : t.muted).child(topic)));
   }
 
