@@ -31,6 +31,12 @@ function cyclePane(t, step) {
   run("pane.focus", { pane: list[(i + step + list.length) % list.length].pane });
 }
 
+// Closes the pane while its tab has others; the last pane closes the tab, as the app's own key does.
+function closePane(t) {
+  if (t.pane && panes().filter((p) => p.tab === t.tab).length > 1) return run("pane.close", { pane: t.pane });
+  run("tab.close", t.tab ? { id: t.tab } : {});
+}
+
 // NOTE: nav.panes is [current, previous], kept by personal-side across spaces and tabs.
 function lastPane() {
   const prev = (shared("nav.panes") ?? [])[1];
@@ -86,6 +92,7 @@ const ACTIONS = {
   "last-pane": () => lastPane(),
   "next-pane": (t) => cyclePane(t, 1),
   "prev-pane": (t) => cyclePane(t, -1),
+  close: closePane,
   yazi,
   zoetrope,
   "priority-none": (t) => setPriority(t, null),
