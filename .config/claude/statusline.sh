@@ -288,6 +288,21 @@ if [[ -n "$HERDR_PANE_ID" ]] && command -v herdr >/dev/null; then
   fi
 fi
 
+# 同じ値を hc terminal にラベルとして設定し、herdr-app の sidebar で表示できるようにする。
+# 値が変更されたときにのみバックグラウンドで送信する。
+if [[ -n "${HC_TERMINAL_ID:-}" ]] && command -v hc >/dev/null; then
+  hc_payload="${model}	${effort}	${used}	${git_branch}"
+  # NOTE: herdr-subagents hook はラベルを削除するときにこのファイルを削除するため、値が再度送信される。
+  hc_sent="${usage_cache_dir}/hc-${HC_TERMINAL_ID//[^A-Za-z0-9_-]/_}"
+  if [[ "$(cat "$hc_sent" 2>/dev/null)" != "$hc_payload" ]]; then
+    mkdir -p "$usage_cache_dir"
+    printf '%s' "$hc_payload" >"$hc_sent"
+    hc label "$HC_TERMINAL_ID" "cc.model=${model}" "cc.effort=${effort}" "cc.ctx=${used}" \
+      "cc.branch=${git_branch}" </dev/null >/dev/null 2>&1 &
+    disown
+  fi
+fi
+
 # Output
 (IFS="|"; printf '%b\n' "${line1[*]}" | sed 's/|/ | /g')
 (IFS="|"; printf '%b\n' "${line2[*]}" | sed 's/|/ | /g')
