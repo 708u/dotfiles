@@ -4,10 +4,11 @@
 //   bun mods.ts check   runs tsc on every mod that has a tsconfig.json
 import tsBlankSpace from "ts-blank-space";
 import { existsSync, watch } from "node:fs";
-import { readdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { lutimes, readdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 
 const modsDir = join(import.meta.dir, "mods");
+const installedModsDir = join(Bun.env.HERDR_APP_HOME ?? join(Bun.env.HOME ?? "", ".config", "herdr-app"), "mods");
 
 const isSource = (name: string) => name.endsWith(".ts") && !name.endsWith(".d.ts");
 
@@ -23,9 +24,23 @@ async function sources(): Promise<string[]> {
   return lists.flat();
 }
 
+// Herdr does not watch the target of a mod's symlink, so the symlink itself is touched to reload
+// the mod. Only a symlink that resolves to this checkout is touched, not one a worktree shares.
+async function reload(dir: string) {
+  const link = join(installedModsDir, basename(dir));
+  try {
+    if ((await realpath(link)) !== (await realpath(dir))) return;
+  } catch {
+    return;
+  }
+  const now = new Date();
+  await lutimes(link, now, now);
+}
+
 // ts-blank-space replaces types with whitespace of the same length, so a line and column the app
 // reports for the .js points at the same place in the .ts.
-async function build(path: string): Promise<boolean> {
+// Resolves whether the .js was rewritten, or false when the .ts has syntax that cannot be erased.
+async function build(path: string): Promise<"written" | "unchanged" | false> {
   const source = await readFile(path, "utf8");
   const unsupported: string[] = [];
   const js = tsBlankSpace(source, (node) => {
@@ -38,13 +53,16 @@ async function build(path: string): Promise<boolean> {
   }
   const out = path.replace(/\.ts$/, ".js");
   // Herdr reloads a mod on every write, so an unchanged output is not rewritten.
-  if (existsSync(out) && (await readFile(out, "utf8")) === js) return true;
+  if (existsSync(out) && (await readFile(out, "utf8")) === js) return "unchanged";
   await writeFile(out, js);
-  return true;
+  return "written";
 }
 
 async function buildAll(): Promise<boolean> {
-  const results = await Promise.all((await sources()).map(build));
+  const paths = await sources();
+  const results = await Promise.all(paths.map(build));
+  const rewritten = new Set(paths.filter((_, i) => results[i] === "written").map((path) => dirname(path)));
+  await Promise.all([...rewritten].map(reload));
   return results.every(Boolean);
 }
 
@@ -68,7 +86,11 @@ function watchSources() {
     if (!name || !isSource(name)) return;
     const path = join(modsDir, name);
     if (!existsSync(path)) return;
-    build(path).then((ok) => ok && console.log(`built ${name.replace(/\.ts$/, ".js")}`));
+    build(path).then(async (result) => {
+      if (result !== "written") return;
+      await reload(dirname(path));
+      console.log(`built ${name.replace(/\.ts$/, ".js")}`);
+    });
   });
   console.log(`watching ${modsDir}`);
 }
