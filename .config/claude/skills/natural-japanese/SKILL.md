@@ -1,6 +1,6 @@
 ---
 name: natural-japanese
-description: 日本語の文章を外部に出すか、リポジトリに書き込む前に必ず通す。対象か迷ったときも使う。Claude が英語でテキストを書き、Gemini API がそれを日本語に翻訳し、Claude がその翻訳と英語を比較して意味の変化を修正する。対象は 2 種類ある。1 つは Claude Code を操作している本人以外の人間に届く文章で、送信や投稿に限らずツールの引数に書くものも含む。例は Slack やメールのメッセージ、PR や issue の title・description・コメント・レビューへの返信、commit message、Asana・Notion・Google Docs・Slides・Sheets への書き込み、Artifact。もう 1 つはリポジトリに書き込むコードコメントと文書で、読み手を問わず対象とする。例は README、設計文書、AGENTS.md や CLAUDE.md などの規則文書。新規作成でも既存の文章の更新でも使い、大きく書き直したら再度通す。「自然な日本語にして」「文章を整えて」と言われたときも使う。使わないのは terminal での本人への応答、subagent や LLM へ実行時に渡す指示文、memory や scratchpad などリポジトリ外にあり AI だけが読むファイル、英語だけの文章に限る。
+description: 日本語のテキストを外部に送信する前、またはリポジトリや memory に書き込む前には、必ずこの skill を通す。対象に含まれるか判断に迷う場合も使用する。Claude が英語でテキストを書き、Gemini API がそれを日本語に翻訳し、Claude が翻訳文と英語を比較して意味のずれを修正する。対象は 3 種類ある。1 つ目は、Claude Code を操作している本人以外の人に届くテキストである。送信や投稿されるメッセージだけでなく、tool の引数に書かれるテキストも含む。例として、Slack やメールのメッセージ、PR や issue のタイトル、description、コメント、レビューへの返信、commit message、Asana、Notion、Google Docs、Slides、Sheets への書き込み、Artifacts がある。2 つ目は、誰が読むかに関わらず、リポジトリに書き込まれるコードコメントやドキュメントである。例として、README、設計ドキュメント、AGENTS.md や CLAUDE.md などのルール文書がある。3 つ目は、AI しか読まないとしても、memory ファイルである。新規作成だけでなく既存テキストの更新時にも使用し、大幅な書き直しを行った後にも再度実行する。"自然な日本語にして" や "文章を整えて" と依頼されたときにも使用する。対象外となるのは、ターミナル上で操作者へ返す応答、実行時に subagent や LLM に渡す指示、scratchpad などのリポジトリ外の一時ファイル、英語のみのテキストだけである。
 ---
 
 # 自然な日本語を書く
