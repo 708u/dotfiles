@@ -24,6 +24,22 @@ let
       }) ownSkills
     // lib.mapAttrs' (name: src:
       lib.nameValuePair ".claude/skills/${name}" { source = src; }) externalSkills;
+
+  herdrAppMods = lib.filterAttrs (_: type: type == "directory")
+    (builtins.readDir ../.config/herdr-app/mods);
+
+  # herdr-app の layout や mod はアプリ内で作成してからこのリポジトリに移動するため、配置先に手動で作成した symlink が残る。force を指定すると、activation 時にその symlink で停止せずに置き換えられる。
+  herdrAppLink = path: {
+    source = mkSymlink ".config/herdr-app/${path}";
+    force = true;
+  };
+
+  # ~/.config/herdr-app にはアプリが書き込むファイルも置かれているため、ディレクトリ全体をリンクするのではなく、layout、keys.json、各 mod を 1 つずつリンクする。
+  herdrAppFiles = {
+    "herdr-app/keys.json" = herdrAppLink "keys.json";
+    "herdr-app/layouts/personal.json" = herdrAppLink "layouts/personal.json";
+  } // lib.mapAttrs' (name: _:
+    lib.nameValuePair "herdr-app/mods/${name}" (herdrAppLink "mods/${name}")) herdrAppMods;
 in
 {
   xdg.configFile = {
@@ -69,7 +85,7 @@ in
     "herdr-auto-title/config.env" = {
       source = mkSymlink ".config/herdr-auto-title/config.env";
     };
-  };
+  } // herdrAppFiles;
 
   home.file = {
     # Claude Code は AGENTS.md を project の指示としてのみ読み込むため、
