@@ -1,4 +1,4 @@
-{ lib, username, ... }:
+{ lib, pkgs, username, ... }:
 {
   home-manager.users.${username} = {
     # このマシンは手元のマシンから remote で操作するため、シェルが OSC 11 を出して既定の背景色を変え、
@@ -14,6 +14,25 @@
 
     # Claude Code の open-url mod が URL を開くとき、このマシンではなく手元のマシンへ ssh して開く
     home.sessionVariables.OPEN_URL_SSH_HOST = "main";
+  };
+
+  # Ovis は自身のインストーラーで ~/.local/share/ovis/app に配置され、nix の管理外にある。ここではログイン時の起動のみを宣言している。
+  # どの hc コマンドも、停止している core をそのコマンドを実行したプロセスの環境で起動する。そのため、Ovis が hc を実行する前に、まずログインシェルから core を起動する。
+  # `start` は server を起動したまま終了するため、launchd が server も一緒に終了しないよう AbandonProcessGroup を設定している。
+  launchd.user.agents.ovis.serviceConfig = {
+    ProgramArguments = [
+      "/bin/zsh"
+      "-lc"
+      "${pkgs.herdr-core}/bin/hc server start; exec ${pkgs.bun}/bin/bun /Users/${username}/.local/share/ovis/app/scripts/plugin.ts start"
+    ];
+    EnvironmentVariables = {
+      HERDR_PLUGIN_CONFIG_DIR = "/Users/${username}/.config/ovis";
+      HERDR_PLUGIN_STATE_DIR = "/Users/${username}/.local/state/ovis";
+    };
+    RunAtLoad = true;
+    AbandonProcessGroup = true;
+    StandardOutPath = "/Users/${username}/Library/Logs/Ovis/start.log";
+    StandardErrorPath = "/Users/${username}/Library/Logs/Ovis/start.log";
   };
 
   # 更新のためにアプリを終了するパッケージがあり、remote 接続に使う Tailscale も終了したまま戻らないことがある。

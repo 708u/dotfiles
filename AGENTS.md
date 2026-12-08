@@ -199,3 +199,11 @@ brew bundle の `start_service` では起動できない。
 sudo brew services start batt
 batt limit 80
 ```
+
+herdr-core の terminal 向けのブラウザ・スマートフォン用クライアントである Ovis は、自身のインストーラーでインストールする。`server.nix` がログイン時に起動するため、インストーラーが登録する LaunchAgent は削除する。
+
+```bash
+curl -fsSL https://ovis.sh/install.sh | sh
+launchctl bootout "gui/$(id -u)/sh.ovis.server"
+rm -f ~/Library/LaunchAgents/sh.ovis.server.plist
+```
