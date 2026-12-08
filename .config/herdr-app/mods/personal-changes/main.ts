@@ -1,11 +1,66 @@
 import { View, div } from "gpui-kit";
+import type { AsyncContext, Color, Context, FocusHandle, NativeElement, Task } from "gpui-kit";
+import type { Props } from "gpui-shell";
 import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list } from "gpui-base";
 import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props } from "herdr";
+import type { ExecResult, FolderWatch } from "herdr";
+
+interface Scan {
+  task: Task;
+  started?: number;
+  status?: ExecResult;
+  error?: unknown;
+  watchAt?: number;
+  pollAt?: number;
+}
+
+interface StatusRequest {
+  after: number;
+  visiting: boolean;
+  urgent: boolean;
+  allowInactive: boolean;
+}
+
+interface Watch {
+  root: string;
+  pending?: FolderWatch;
+}
+
+interface ChangesContext {
+  key: string;
+  on: string | null;
+  dirtyAt: number;
+  catchUp?: boolean;
+  watch?: Watch;
+  watchAt?: number;
+  pollAt?: number;
+  lastStatus?: number;
+}
+
+interface DiffRow {
+  kind: string;
+  number?: number;
+  text: string;
+}
+
+interface DiffStat {
+  add: number;
+  del: number;
+  binary?: boolean;
+}
+
+interface ChangedFile extends DiffStat {
+  path: string;
+  status: string;
+  fresh: boolean;
+}
+
+type Colors = Record<string, Color>;
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
-const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
+const scans = (globalThis as unknown as Record<symbol, Map<string, Scan>>)[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
 
-async function repoStatus(root, on, { after, visiting, urgent, allowInactive }, cx, current) {
+async function repoStatus(root: string, on: string | null, { after, visiting, urgent, allowInactive }: StatusRequest, cx: AsyncContext, current: () => boolean): Promise<Scan> {
   const repo = JSON.stringify([on, root]), now = Date.now();
   for (const [key, scan] of scans) {
     if (scan.pollAt <= now || (!scan.pollAt && scan.task.is_done())) scans.delete(key);
@@ -17,7 +72,7 @@ async function repoStatus(root, on, { after, visiting, urgent, allowInactive }, 
       && (scan.started >= after || (!urgent && Date.now() < scan.watchAt));
     if (!reusable && (!pending || (visiting && scan.started !== undefined && scan.started < after))) {
       if (!allowInactive && window()?.active === false) return null;
-      const next = {};
+      const next = {} as Scan;
       next.task = cx.spawn(async cx => {
         await cx.sleep(25); // Let both listeners for a watch batch join before starting Git.
         if (!allowInactive && window()?.active === false) return;
@@ -56,11 +111,11 @@ const key = () => JSON.stringify(location());
 // Reads write nothing under .git (no index refresh or lock, no fsmonitor cookie):
 // the folder watch would see it, and every refresh would start the next one.
 const READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
-const countLines = (text) => text ? text.split("\n").length - Number(text.endsWith("\n")) : 0;
+const countLines = (text: string) => text ? text.split("\n").length - Number(text.endsWith("\n")) : 0;
 const wideGlyph = /[\p{Ideographic}\p{Emoji_Presentation}\p{Extended_Pictographic}\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\ufe10-\ufe19\ufe30-\ufe6f\uff01-\uff60\uffe0-\uffe6]/gu;
 
 // Keep room for spacing marks and give wide glyphs at least two columns.
-function displayColumns(text) {
+function displayColumns(text: string) {
   let columns = text.length;
   for (const glyph of text.match(wideGlyph) ?? []) {
     if (glyph.length === 1) columns++;
@@ -69,13 +124,13 @@ function displayColumns(text) {
 }
 
 // The diff was laid out for 11px text: 20px rows, 7px characters.
-const rowHeight = size => Math.ceil(size * 1.8), charWidth = size => size * 0.64;
+const rowHeight = (size: number) => Math.ceil(size * 1.8), charWidth = (size: number) => size * 0.64;
 
 // Text draws a tab as nothing: pad each to the next 4-column stop.
-const untab = (text) => text.replace(/[^\t]*\t/g, (s) => s.slice(0, -1).padEnd((s.length - 1) - (s.length - 1) % 4 + 4));
+const untab = (text: string) => text.replace(/[^\t]*\t/g, (s) => s.slice(0, -1).padEnd((s.length - 1) - (s.length - 1) % 4 + 4));
 
 // Numbers each diff line once, so a frame only draws the rows on screen.
-function diffRows(lines) {
+function diffRows(lines: string[]): DiffRow[] {
   let old = 0, next = 0;
   return lines.map((line) => {
     const match = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line);
@@ -89,7 +144,28 @@ function diffRows(lines) {
 }
 
 export default class Changes extends View {
-  init(_props, cx) {
+  declare files: ChangedFile[];
+  declare rows: DiffRow[];
+  declare longest: number;
+  declare gutterChars: number;
+  declare message: string;
+  declare handle: FocusHandle;
+  declare input: InputState;
+  declare typing: boolean;
+  declare windowActive: boolean;
+  declare context: ChangesContext;
+  declare loading: boolean;
+  declare busy: boolean;
+  declare root: string | null;
+  declare on: string | null;
+  declare hasHead: boolean;
+  declare open: string | null;
+  declare error: string | null;
+  declare note: string | null;
+  declare closed: boolean;
+  declare limited: boolean;
+
+  init(_props: Props | undefined, cx: AsyncContext) {
     this.files = []; this.rows = []; this.longest = 0; this.gutterChars = 4; this.message = ""; this.handle = cx.focus_handle();
     this.input = InputState.new({ placeholder: "Commit message" });
     this.input.on("change", (_e, cx) => {
@@ -104,7 +180,7 @@ export default class Changes extends View {
     cx.timer.every(500, cx => this.refreshIfDue(cx));
   }
 
-  refreshIfDue(cx) {
+  refreshIfDue(cx: Context) {
     const active = window()?.active !== false, context = this.context;
     const refocused = active && this.windowActive === false;
     this.windowActive = active;
@@ -115,10 +191,10 @@ export default class Changes extends View {
     if (context.catchUp || (context.dirtyAt && now >= context.watchAt) || now >= context.pollAt) this.refresh(cx);
   }
 
-  watch(root, context, cx) {
+  watch(root: string, context: ChangesContext, cx: Context) {
     if (context.on || context.watch?.root === root) return;
     context.watch?.pending?.cancel();
-    const watch = { root };
+    const watch: Watch = { root };
     context.watch = watch;
     cx.spawn(async cx => {
       try {
@@ -137,11 +213,11 @@ export default class Changes extends View {
   }
 
   // One visit to a folder: results from an earlier visit to the same folder are stale too.
-  current(context) {
+  current(context: ChangesContext) {
     return this.context === context && key() === context.key;
   }
 
-  refresh(cx, force = false) {
+  refresh(cx: Context, force = false) {
     const { cwd, on } = location(), next = key();
     const visiting = next !== this.context?.key;
     if (visiting) {
@@ -161,7 +237,7 @@ export default class Changes extends View {
     }
     if (this.loading || this.busy) return;
     if (force || (context.catchUp && !context.dirtyAt)) context.dirtyAt = now + 1;
-    const request = {
+    const request: StatusRequest = {
       after: visiting ? now + 1 : context.dirtyAt || (context.lastStatus ?? -1) + 1,
       visiting,
       urgent: force || visiting || context.catchUp,
@@ -175,7 +251,7 @@ export default class Changes extends View {
         const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, on });
         if (!this.current(context)) return;
         if (top.code !== 0) { this.root = null; this.files = []; this.setLines([]); this.open = null; this.error = "Not a git repository"; return; }
-        const root = top.stdout.trim(), git = (args) => exec("git", [...READ, ...args], { cwd: root, on });
+        const root = top.stdout.trim(), git = (args: string[]) => exec("git", [...READ, ...args], { cwd: root, on });
         this.watch(root, context, cx);
         const scan = await repoStatus(root, on, request, cx, () => this.context === context);
         if (!scan || !this.current(context)) return;
@@ -191,7 +267,7 @@ export default class Changes extends View {
         const entries = status.stdout.split("\0").filter(Boolean), shown = entries.slice(0, 1000);
         const tracked = shown.some(entry => !entry.startsWith("??"));
         const hasHead = tracked && (await git(["rev-parse", "--verify", "HEAD"])).code === 0;
-        const stats = {};
+        const stats: Record<string, DiffStat> = {};
         const results = !tracked ? [] : hasHead ? [await git(["diff", "HEAD", "--numstat", "-z", "--no-renames"])] : [await git(["diff", "--cached", "--numstat", "-z", "--no-renames"]), await git(["diff", "--numstat", "-z", "--no-renames"])];
         for (const result of results) {
           if (result.code !== 0) throw new Error(result.stderr);
@@ -202,7 +278,7 @@ export default class Changes extends View {
             stats[path] = { add: old.add + (Number(a) || 0), del: old.del + (Number(d) || 0), binary: a === "-" };
           }
         }
-        const files = [];
+        const files: ChangedFile[] = [];
         for (const entry of shown) {
           const xy = entry.slice(0, 2), path = entry.slice(3), fresh = xy === "??";
           const conflict = xy.includes("U") || xy === "AA" || xy === "DD";
@@ -227,12 +303,12 @@ export default class Changes extends View {
     });
   }
 
-  async load(path, context) {
+  async load(path: string, context: ChangesContext) {
     const file = this.files.find((f) => f.path === path), root = this.root, on = this.on;
     if (!file) return;
-    let lines;
+    let lines: string[];
     if (file.fresh || (!this.hasHead && file.status === "A")) {
-      const text = await readTextFile(`${root}/${path}`, { on }).catch(() => null);
+      const text = await readTextFile(`${root}/${path}`, { on }).catch((): null => null);
       if (text === null) lines = ["Cannot preview this file (binary, too large, or unreadable)"];
       else if (text.includes("\0")) lines = ["Binary file · no text diff"];
       else {
@@ -248,13 +324,13 @@ export default class Changes extends View {
     if (this.current(context) && this.open === path) this.setLines(lines.slice(0, 1500).map(line => line.length > 4000 ? line.slice(0, 4000) + "… (line truncated)" : line));
   }
 
-  setLines(lines) {
+  setLines(lines: string[]) {
     this.rows = diffRows(lines);
     this.longest = Math.max(0, ...this.rows.map(row => displayColumns(row.text)));
     this.gutterChars = Math.max(4, String(Math.max(0, ...this.rows.map(row => row.number ?? 0))).length);
   }
 
-  pick(path, cx) {
+  pick(path: string, cx: Context) {
     this.open = this.open === path ? null : path; this.setLines([]); this.note = null;
     this.closed = !this.open;
     const context = this.context;
@@ -266,7 +342,7 @@ export default class Changes extends View {
     cx.notify();
   }
 
-  commit(cx) {
+  commit(cx: Context) {
     if (!this.message.trim() || !this.root || this.busy || this.loading || this.context?.key !== key()) return;
     const root = this.root, on = this.on, context = this.context, message = this.message.trim();
     this.busy = true; this.note = null;
@@ -283,20 +359,20 @@ export default class Changes extends View {
     cx.notify();
   }
 
-  gutter(size) { return Math.ceil(this.gutterChars * charWidth(size)) + 2; }
+  gutter(size: number) { return Math.ceil(this.gutterChars * charWidth(size)) + 2; }
 
-  diffRow({ kind, number, text }, t, size) {
+  diffRow({ kind, number, text }: DiffRow, t: Colors, size: number): NativeElement {
     const height = rowHeight(size);
     if (kind === "@") return div().w_full().px(12).h(height).flex_none().truncate().bg(t.raised).text_color(t.dim).child(text);
-    return h_flex().w_full().h(height).flex_none().gap(10).when(kind === "+", (e) => e.bg(t.ansi2 + "18")).when(kind === "-", (e) => e.bg(t.ansi1 + "18"))
+    return h_flex().w_full().h(height).flex_none().gap(10).when(kind === "+", (e) => e.bg(t.ansi2 + "18" as Color)).when(kind === "-", (e) => e.bg(t.ansi1 + "18" as Color))
       .child(div().w(this.gutter(size)).flex_none().text_right().text_color(t.dim).child(number === undefined ? "" : String(number)))
       .child(div().flex_1().min_w(0).truncate().child(text));
   }
 
-  render(cx) {
+  render(cx: Context) {
     if (key() !== this.context?.key) this.refresh(cx);
     else this.refreshIfDue(cx);
-    const t = theme(), size = settings().font_size, add = this.files.reduce((n, f) => n + f.add, 0), del = this.files.reduce((n, f) => n + f.del, 0);
+    const t = theme() as Colors, size = settings().font_size as number, add = this.files.reduce((n, f) => n + f.add, 0), del = this.files.reduce((n, f) => n + f.del, 0);
     const enabled = Boolean(this.message.trim() && this.root && !this.busy && !this.loading);
     const bare = props()?.bare === true;
     return v_flex().id("changes").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
@@ -323,7 +399,7 @@ export default class Changes extends View {
       })).when(!this.files.length, (e) => e.child(div().p(8).text_color(t.dim).child(this.error || (this.loading ? "Loading changes…" : this.root ? "No uncommitted changes" : "No folder")))))
         .child(Scrollbar.vertical("changes-list").absolute().inset_0()))
       .when(this.limited, el => el.child(div().px(12).py(4).text_size(11).text_color(t.dim).child("Showing the first 1,000 changed files")))
-      .child(div().flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(size)
+      .child(div().flex_1().min_h(0).relative().font_family(settings().font_family as string ?? "JetBrains Mono").text_size(size)
         .child(div().id("changes-diff-x").size_full().overflow_x_scrollbar()
           .child(div().w_full().min_w(Math.max(300, this.longest * charWidth(size) + this.gutter(size) + 20)).h_full().child(v_virtual_list("changes-diff", this.rows.length, rowHeight(size), (i) => String(i),
             (range) => this.rows.slice(range.start, range.end).map((row) => this.diffRow(row, t, size))).size_full())))

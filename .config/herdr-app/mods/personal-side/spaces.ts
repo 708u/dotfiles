@@ -5,20 +5,41 @@
 // switch, right-click for its menu, drag to reorder.
 
 import { div, svg } from "gpui-kit";
+import type { Color, Context, Element } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, machines, panes, terminals, run, openOverlay, exec, hc, shared, setShared, watchFolder, window, checking, layoutOptions } from "herdr";
+import type { ExecResult, FolderWatch, PaneInfo, SpaceInfo } from "herdr";
 import { PRIORITY_COLORS, localSpaceId, priorityRank, spaceParent, spacePriority, spaceTopics } from "./rows.js";
+import type { CoreTerminal, Priority, Theme } from "./rows.js";
+
+export interface CoreMachine {
+  name: string;
+  state: string;
+  why?: string;
+  temporary?: boolean;
+  via?: string;
+  target: string;
+  session?: string;
+  keeps_running_after_logout?: boolean;
+}
+
+interface GitInfo { name: string; branch: string; ahead: number; behind: number; repo: string; linked: boolean }
+interface ReconnectState { machine: CoreMachine; removed: boolean; busy?: boolean; error?: string | null }
+interface Ordering { key: string; at: number; machines: (string | null)[] }
+interface SpaceRow { w: SpaceInfo; i: number; g: GitInfo | null }
+interface PlacedRow extends SpaceRow { tree: number; kin: boolean }
+type MachineLayout = ReturnType<typeof machines>[number];
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 // `ps`: panes(), read once by the caller (each read copies every pane).
-export function place(s, ps) {
+export function place(s: SpaceInfo, ps: PaneInfo[]): string {
   const tabs = new Set((s.tabs ?? []).map((c) => c.id));
   return ps.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder;
 }
 
-function spaceLocations(sp, ps) {
-  const spaceByTab = new Map();
-  const cwdBySpace = new Map();
+function spaceLocations(sp: SpaceInfo[], ps: PaneInfo[]) {
+  const spaceByTab = new Map<string, string>();
+  const cwdBySpace = new Map<string, string>();
   for (const s of sp) for (const tab of s.tabs ?? []) spaceByTab.set(tab.id, s.id);
   // Pane order decides the first live folder, even for a space with multiple tabs.
   for (const pane of ps) {
@@ -36,11 +57,11 @@ const RAIL_CELL = 32;
 // A space's name and its git tail never shrink below this, so a short one ("api")
 // stays readable instead of turning into an ellipsis next to a long branch.
 const SIDE_MIN = 48;
-const railCell = (el) => h_flex().flex_none().justify_center().child(el);
-const base = (path) => path.replace(/\/+$/, "").split("/").pop();
+const railCell = (el: Element) => h_flex().flex_none().justify_center().child(el);
+const base = (path: string) => path.replace(/\/+$/, "").split("/").pop();
 // A repo's name from its git folder: the folder holding .git, a bare repo's own
 // name, or the folder holding a hidden bare repo (<project>/.bare).
-const repoName = (common) => {
+const repoName = (common: string) => {
   if (common.endsWith("/.git")) return base(common.slice(0, -5));
   const own = base(common);
   return own === ".bare" ? base(common.slice(0, -own.length - 1)) : own.replace(/\.git$/, "");
@@ -54,11 +75,11 @@ const FALLBACK = 60000;
 const AT_ONCE = 6;
 
 // Both runs, finished: a place isn't done while one of its runs still holds a slot.
-async function both(a, b) {
+async function both(a: Promise<ExecResult>, b: Promise<ExecResult>) {
   const done = await Promise.allSettled([a, b]);
-  const failed = done.find((d) => d.status === "rejected");
+  const failed = done.find((d): d is PromiseRejectedResult => d.status === "rejected");
   if (failed) throw failed.reason;
-  return done.map((d) => d.value);
+  return done.map((d) => (d as PromiseFulfilledResult<ExecResult>).value);
 }
 
 export const PALETTE = [
@@ -68,23 +89,23 @@ export const PALETTE = [
 export const DEFAULT_COLOR = PALETTE[0][0];
 // A colored square with the space's first letter, or its leading emoji. Theme colors can be
 // too pale under a letter, so color names map to one strong color per hue, light and dark alike.
-const STRONG = { ansi6: "#1b8a7e", ansi3: "#c8653a", ansi4: "#3f74d9", ansi5: "#7461e0", ansi2: "#2f8f55", ansi1: "#c24f84" };
+const STRONG: Record<string, Color> = { ansi6: "#1b8a7e", ansi3: "#c8653a", ansi4: "#3f74d9", ansi5: "#7461e0", ansi2: "#2f8f55", ansi1: "#c24f84" };
 const lettersOn = () => layoutOptions().space_marks === "letter";
 // The color a space shows: the swatches in its menu use the same one.
-export const markFill = (t, color) => lettersOn() && STRONG[color ?? DEFAULT_COLOR] || colorFill(t, color);
-const luminance = hex => {
+export const markFill = (t: Theme, color: string): Color => lettersOn() && STRONG[color ?? DEFAULT_COLOR] || colorFill(t, color);
+const luminance = (hex: string) => {
   const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
     .map(c => c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 };
-const letterMark = (name, fill, size, text) => h_flex().size(size).flex_none().rounded(5).bg(fill)
+const letterMark = (name: string, fill: Color, size: number, text: number) => h_flex().size(size).flex_none().rounded(5).bg(fill)
   .items_center().justify_center().text_size(text).font_bold()
   // White on the strong colors; on a custom color, whichever of white or near-black reads better.
   .text_color(/^#[0-9a-f]{6}$/i.test(fill) && !Object.values(STRONG).includes(fill) && luminance(fill) > 0.18 ? "#1b1b1b" : "#ffffff")
   .child(EMOJI.exec(name)?.[0] ?? ([...name][0]?.toUpperCase() ?? "?"));
 
-const colorFill = (t, color) => typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color)
-  ? color : t[color ?? DEFAULT_COLOR] ?? t[DEFAULT_COLOR];
+const colorFill = (t: Theme, color: string): Color => typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color)
+  ? color as Color : t[color ?? DEFAULT_COLOR] ?? t[DEFAULT_COLOR];
 
 // Keep the whole leading emoji in the avatar (same rule in spaces and picker).
 // Newer pictographs such as 🖥 may be drawn as emoji without VS16. A trailing
@@ -92,33 +113,58 @@ const colorFill = (t, color) => typeof color === "string" && /^#[0-9a-f]{6}$/i.t
 const EMOJI = /^(?:[#*0-9]\uFE0F?\u20E3|\p{Regional_Indicator}{2}|(?:\p{Emoji_Presentation}|(?=[\u{1F000}-\u{1FFFF}])\p{Extended_Pictographic}|\p{Extended_Pictographic}(?=\uFE0F)|\p{Emoji_Modifier_Base}(?=\p{Emoji_Modifier}))\uFE0F?[\p{Emoji_Modifier}\u{E0020}-\u{E007F}]*(?:\u200D\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?)*)(?![\p{Grapheme_Extend}\p{Emoji_Modifier}\u200D])/u;
 
 // A space speaks up only when something in it needs you.
-function glyph(status) {
+function glyph(status: string) {
   return status === "blocked" || status === "done" ? "●" : "·";
 }
 
 // The most urgent agent state in a space, drawn with the marks the Agents list uses.
-function stateMark(t, status) {
+function stateMark(t: Theme, status: string) {
   const slot = h_flex().w(15).flex_none().items_center().justify_center();
   if (status === "working") return slot.child(div().text_size(13).text_color(t.working).frames(["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"], 80));
   if (status === "blocked") return slot.child(h_flex().size(14).items_center().justify_center().rounded(4)
-    .bg(t.blocked + "26").text_color(t.blocked).text_size(10.5).font_semibold().child("!"));
+    .bg(t.blocked + "26" as Color).text_color(t.blocked).text_size(10.5).font_semibold().child("!"));
   const dot = div().size(7).rounded_full();
   if (status === "done") return slot.child(dot.bg(t.done));
   if (status === "idle") return slot.child(dot.border(1.5).border_color(t.idle ?? t.dim));
   return slot.child(div().size(3).rounded_full().bg(t.dim));
 }
 
-function tone(t, status) {
+function tone(t: Theme, status: string) {
   return t[status] ?? t.unknown;
 }
 
-export async function coreMachines() {
+export async function coreMachines(): Promise<CoreMachine[] | null> {
   const result = await hc(["machine", "ls", "--json"]);
-  return result.code === 0 ? (JSON.parse(result.stdout).machines ?? []).filter(m => !m.temporary) : null;
+  return result.code === 0 ? ((JSON.parse(result.stdout) as { machines?: CoreMachine[] }).machines ?? []).filter(m => !m.temporary) : null;
 }
 
 export class SpaceList {
-  constructor(cx, persist) {
+  declare persist: boolean;
+  declare git: Record<string, GitInfo | null>;
+  declare checked: Record<string, number>;
+  declare unsure: Set<string>;
+  declare pending: Set<string>;
+  declare busy: Record<string, boolean>;
+  declare ready: Record<string, boolean>;
+  declare at: Record<string, string>;
+  declare watching: Map<string, FolderWatch>;
+  declare shown: Set<string>;
+  declare born: Record<string, number>;
+  declare pressed: string | null;
+  declare over: string | null;
+  declare activeAt: number;
+  declare prio: Record<string, Priority>;
+  declare parents: Record<string, string>;
+  declare topics: Record<string, string>;
+  declare machines: CoreMachine[];
+  declare machinesLoaded: boolean;
+  declare reconnecting: Record<string, ReconnectState>;
+  declare folded: Set<string | null>;
+  declare refreshing: boolean;
+  declare ordering: Ordering | null;
+  declare copiedLogin: string;
+
+  constructor(cx: Context, persist: boolean) {
     this.persist = persist;
     this.git = {}; // location key -> { name, branch, ahead, behind, repo, linked }, null: not a repo
     this.checked = {}; // location key -> when it was last looked at
@@ -141,11 +187,11 @@ export class SpaceList {
     this.machines = [];
     this.machinesLoaded = false;
     try {
-      this.reconnecting = JSON.parse(localStorage.getItem("machines.reconnecting") ?? "{}");
+      this.reconnecting = JSON.parse(localStorage.getItem("machines.reconnecting") ?? "{}") as Record<string, ReconnectState>;
       if (!this.reconnecting || typeof this.reconnecting !== "object" || Array.isArray(this.reconnecting)) this.reconnecting = {};
       for (const state of Object.values(this.reconnecting)) state.busy = false;
     } catch { this.reconnecting = {}; }
-    try { this.folded = new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]")); } catch { this.folded = new Set(); }
+    try { this.folded = new Set(JSON.parse(localStorage.getItem("machines.folded") ?? "[]") as (string | null)[]); } catch { this.folded = new Set(); }
     if (checking()) return;
     this.refreshMachines(cx);
     cx.timer.every(15000, cx => { if (window()?.visible) this.refreshMachines(cx); });
@@ -153,11 +199,11 @@ export class SpaceList {
     cx.timer.every(250, cx => { if (window()?.visible) this.checkNew(cx); });
   }
 
-  save(key, value) {
+  save(key: string, value: unknown) {
     if (this.persist) localStorage.setItem(key, JSON.stringify(value));
   }
 
-  checkNew(cx) {
+  checkNew(cx: Context) {
     const now = Date.now();
     const sp = spaces(), ms = machines();
     for (const s of sp) if (!this.shown.has(s.id)) this.born[s.id] ??= now;
@@ -169,11 +215,11 @@ export class SpaceList {
   // Places whose git could have changed: new ones (a new space, a cd), where a
   // command or an agent's turn just ended (a checkout, a commit, edits), those on
   // a machine that is back, and repos in view whose fallback is due.
-  due(now, sp, ps, ms) {
+  due(now: number, sp: SpaceInfo[], ps: PaneInfo[], ms: MachineLayout[]): Set<string> {
     // Moved there: what it knew of that place may be old.
     const { spaceByTab, locations } = spaceLocations(sp, ps);
     const at = Object.fromEntries(sp.map((s, i) => [s.id, locations[i].key]));
-    const placeByKey = new Map();
+    const placeByKey = new Map<string, string | null>();
     for (const loc of locations) if (loc.cwd) placeByKey.set(loc.key, loc.machine);
     const keys = new Set(placeByKey.keys());
     for (const k of Object.keys(this.git)) if (!keys.has(k)) {
@@ -189,7 +235,7 @@ export class SpaceList {
     const due = new Set([...keys].filter((k) => !(k in this.git)));
     for (const [id, k] of Object.entries(at)) if (this.at[id] && this.at[id] !== k && keys.has(k)) due.add(k);
     this.at = at;
-    const busy = {};
+    const busy: Record<string, boolean> = {};
     for (const p of ps) {
       const space = spaceByTab.get(p.tab);
       if (!p.terminal || !space) continue;
@@ -197,7 +243,7 @@ export class SpaceList {
       if (this.busy[p.pane] && !busy[p.pane]) this.sameRepo(at[space], keys).forEach((k) => due.add(k));
     }
     this.busy = busy;
-    const returned = new Set();
+    const returned = new Set<string | null>();
     for (const m of ms) {
       const ready = m.layout === "ready";
       if (ready && this.ready[m.name] === false) returned.add(m.name);
@@ -213,12 +259,12 @@ export class SpaceList {
   }
 
   // `key` and the other places in its repo (a commit there moves their ahead/behind).
-  sameRepo(key, keys) {
+  sameRepo(key: string, keys: Set<string>): string[] {
     const repo = this.git[key]?.repo;
     return [key, ...(repo ? [...keys].filter((k) => this.git[k]?.repo === repo) : [])];
   }
 
-  refreshMachines(cx) {
+  refreshMachines(cx: Context) {
     cx.spawn(async cx => {
       try {
         const known = await coreMachines();
@@ -240,11 +286,11 @@ export class SpaceList {
     });
   }
 
-  rebuilt(machine) {
+  rebuilt(machine: CoreMachine): boolean {
     return machine?.state === "unreachable" && /^a different core answers there \("[^"]+"\)$/.test(machine.why ?? "");
   }
 
-  reconnect(machine, cx) {
+  reconnect(machine: CoreMachine, cx: Context) {
     const name = machine.name;
     if (this.reconnecting[name]?.busy) return;
     const state = this.reconnecting[name] ??= { machine, removed: false };
@@ -254,11 +300,11 @@ export class SpaceList {
     cx.notify();
     cx.spawn(async cx => {
       try {
-        const ask = async args => {
+        const ask = async (args: string[]) => {
           const r = await hc([...args, "--json"]);
           if (r.code !== 0) {
-            let error;
-            try { error = JSON.parse(r.stdout || r.stderr).error?.message; } catch {}
+            let error: string;
+            try { error = (JSON.parse(r.stdout || r.stderr) as { error?: { message?: string } }).error?.message; } catch {}
             throw new Error(error || r.stderr || r.stdout || "Couldn't connect.");
           }
         };
@@ -278,7 +324,7 @@ export class SpaceList {
         this.save("machines.folded", [...this.folded]);
         delete this.reconnecting[name];
       } catch (e) {
-        state.error = String(e.message ?? e);
+        state.error = String((e as Error).message ?? e);
         state.busy = false;
       }
       this.save("machines.reconnecting", this.reconnecting);
@@ -288,7 +334,7 @@ export class SpaceList {
   }
 
   // One look at a time, each place once however often it was asked for meanwhile.
-  refreshGit(keys, cx) {
+  refreshGit(keys: Iterable<string>, cx: Context) {
     for (const k of keys) this.pending.add(k);
     if (this.refreshing) return;
     this.refreshing = true;
@@ -307,8 +353,8 @@ export class SpaceList {
   }
 
   // One place's git: branch, ahead/behind, its repo.
-  async check(key, cx) {
-    const [on, cwd] = JSON.parse(key);
+  async check(key: string, cx: Context) {
+    const [on, cwd] = JSON.parse(key) as [string | null, string];
     this.checked[key] = Date.now();
     this.unsure.delete(key);
     try {
@@ -344,7 +390,7 @@ export class SpaceList {
     }
   }
 
-  watch(repo, cx) {
+  watch(repo: string, cx: Context) {
     if (this.watching.has(repo)) return;
     const pending = watchFolder(repo);
     this.watching.set(repo, pending);
@@ -366,17 +412,17 @@ export class SpaceList {
     });
   }
 
-  menu(w) {
+  menu(w: SpaceInfo) {
     openOverlay({ mod: "personal-side", kind: "popup", width: 216, height: 300, props: { menu: "space", space: w.id } });
   }
 
-  orderingDue(now, ms) {
+  orderingDue(now: number, ms: MachineLayout[]): boolean {
     return this.ordering && now - this.ordering.at >= 1000
       && this.ordering.machines.every(name => ms.some(m => m.name === name && m.layout === "ready"));
   }
 
   // Spaces in order, each worktree space moved under its main checkout's.
-  ordered(sp, ms) {
+  ordered(sp: SpaceInfo[], ms: MachineLayout[]): PlacedRow[] {
     const { locations } = spaceLocations(sp, panes());
     const now = Date.now();
     const list = sp.map((w, i) => {
@@ -385,14 +431,14 @@ export class SpaceList {
         this.shown.add(w.id);
       return { w, i, g: this.git[key] ?? null };
     });
-    const prio = id => this.prio[id] ?? null;
-    const at = (machine, local) => JSON.stringify([machine ?? null, local]);
-    const byLocal = new Map(list.map(r => [at(r.w.machine, localSpaceId(r.w)), r]));
-    const mains = new Map(); // repo -> the first space on its main checkout
+    const prio = (id: string) => this.prio[id] ?? null;
+    const at = (machine: string | null, local: string) => JSON.stringify([machine ?? null, local]);
+    const byLocal = new Map<string, SpaceRow>(list.map(r => [at(r.w.machine, localSpaceId(r.w)), r]));
+    const mains = new Map<string, SpaceRow>(); // repo -> the first space on its main checkout
     for (const r of list) if (r.g && !r.g.linked && !mains.has(r.g.repo)) mains.set(r.g.repo, r);
     // A space sits under the space its terminals name with space.parent, else under its main checkout's.
     // One with a priority of its own leaves that group so it can sort by it.
-    const parent = new Map(list.map(r => {
+    const parent = new Map<SpaceRow, SpaceRow | null>(list.map(r => {
       const named = this.parents[r.w.id];
       const p = (named && byLocal.get(at(r.w.machine, named))) || (r.g?.linked ? mains.get(r.g.repo) : null) || null;
       return [r, p && p !== r && (prio(r.w.id) === null || prio(r.w.id) === prio(p.w.id)) ? p : null];
@@ -405,16 +451,16 @@ export class SpaceList {
         seen.add(p);
       }
     }
-    const kids = new Map();
+    const kids = new Map<SpaceRow, SpaceRow[]>();
     for (const r of list) {
       const p = parent.get(r);
       if (!p) continue;
       if (!kids.has(p)) kids.set(p, []);
       kids.get(p).push(r);
     }
-    let out = [];
+    let out: PlacedRow[] = [];
     // tree: how deep a space sits under its top; kin: it is a checkout of its parent's repo.
-    const walk = (r, tree) => {
+    const walk = (r: SpaceRow, tree: number): void => {
       const p = parent.get(r);
       out.push({ ...r, tree, kin: Boolean(p && r.g && p.g && r.g.repo === p.g.repo) });
       for (const k of kids.get(r) ?? []) walk(k, tree + 1);
@@ -422,12 +468,12 @@ export class SpaceList {
     for (const r of list) if (!parent.get(r)) walk(r, 0);
     // Each machine's checkouts (with their worktrees) by priority, P1 first and none last, keeping the
     // order within one priority. Each machine keeps its places in the list.
-    const units = [];
+    const units: PlacedRow[][] = [];
     for (const r of out) {
       if (r.tree && units.length) units.at(-1).push(r);
       else units.push([r]);
     }
-    const slots = new Map();
+    const slots = new Map<string | null, number[]>();
     units.forEach((u, at) => {
       const m = u[0].w.machine ?? null;
       if (!slots.has(m)) slots.set(m, []);
@@ -447,7 +493,7 @@ export class SpaceList {
     if (order.every((id, i) => id === target[i])) {
       this.ordering = null;
     } else if (this.ordering?.key !== key || this.orderingDue(now, ms)) {
-      const moved = new Set();
+      const moved = new Set<string | null>();
       this.ordering = { key, at: Date.now(), machines: [] };
       for (let i = 0; i < out.length; i++) {
         const from = order.indexOf(out[i].w.id);
@@ -462,10 +508,10 @@ export class SpaceList {
   }
 
   // The rows, under a header per machine once one isn't this computer.
-  grouped(t, collapsed, sp, ms, colors) {
+  grouped(t: Theme, collapsed: boolean, sp: SpaceInfo[], ms: MachineLayout[], colors: Record<string, string>): Element[] {
     const rows = this.ordered(sp, ms);
     const fromIndex = this.pressed === null ? -1 : sp.findIndex(s => s.id === this.pressed);
-    const draw = r => {
+    const draw = (r: PlacedRow) => {
       const fill = markFill(t, colors[r.w.id]);
       return collapsed ? this.compact(r, t, fill) : this.row(r, t, fill, fromIndex, sp);
     };
@@ -474,12 +520,12 @@ export class SpaceList {
     this.activeAt = -1;
     let before = 0;
     const remote = [...new Set([...rows.map(r => r.w.machine).filter(Boolean), ...this.machines.map(m => m.name), ...Object.keys(this.reconnecting)])].sort();
-    const loading = m => {
+    const loading = (m: string | null) => {
       const layout = ms.find(k => k.name === m)?.layout;
       return layout === "loading" || (!layout && this.machines.some(k => k.name === m && k.state === "connected"))
         || sp.some(s => (s.machine ?? null) === m && !this.shown.has(s.id));
     };
-    const loadingRow = m => h_flex().id(`machine-loading-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).items_center().when(collapsed, el => el.justify_center()).text_size(12).text_color(t.dim).child(collapsed ? "…" : "Loading…");
+    const loadingRow = (m: string | null) => h_flex().id(`machine-loading-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).items_center().when(collapsed, el => el.justify_center()).text_size(12).text_color(t.dim).child(collapsed ? "…" : "Loading…");
     if (!remote.length) {
       if (loading(null) && !rows.length) return [loadingRow(null)];
       this.activeAt = rows.findIndex(r => r.w.active);
@@ -531,7 +577,7 @@ export class SpaceList {
             .child(svg("mods/workspace-chrome/plus.svg").size(10))))
         .when(!collapsed, el => el.child(svg("mods/workspace-chrome/plus.svg").size(12)).child("New space there"));
       if (!collapsed && rebuilt) { before += 1; return [head]; }
-      const cell = collapsed ? railCell : (el) => el;
+      const cell = collapsed ? railCell : (el: Element) => el;
       const guidance = !collapsed && login ? [v_flex().px(8).pb(6).gap(3).flex_none()
         .child(div().text_size(11).text_color(t.blocked).child("needs a login: run"))
         .child(h_flex().gap(5).items_center()
@@ -552,12 +598,12 @@ export class SpaceList {
   // branch goes when the name already says it (a worktree is named after its branch),
   // and master/main go: nearly every space is on one. When the row is full, it
   // and the name both start from their text's width and give way in proportion.
-  gitTail(g, tree, name, t) {
+  gitTail(g: GitInfo, tree: number | boolean, name: string, t: Theme) {
     const raw = g.branch ?? "detached";
     const fullName = name.toLowerCase();
     const emoji = EMOJI.exec(name)?.[0];
     const label = emoji ? name.slice(emoji.length).trim().toLowerCase() : fullName;
-    const same = (a) => {
+    const same = (a: string) => {
       const text = a.toLowerCase();
       return text === fullName || text === label;
     };
@@ -577,7 +623,7 @@ export class SpaceList {
       .when(g.behind > 0, (el) => el.child(div().flex_none().child(`\u2193${g.behind}`)));
   }
 
-  row({ w, i, g, tree, kin }, t, fill, fromIndex, sp) {
+  row({ w, i, g, tree, kin }: PlacedRow, t: Theme, fill: Color, fromIndex: number, sp: SpaceInfo[]) {
     const on = w.active;
     const emoji = EMOJI.exec(w.name)?.[0];
     const letters = lettersOn();
@@ -643,7 +689,7 @@ export class SpaceList {
         .text_size(12.5).font_bold().text_color(on ? t.foreground : t.muted).child(topic)));
   }
 
-  compact({ w }, t, fill) {
+  compact({ w }: PlacedRow, t: Theme, fill: Color) {
     const emoji = EMOJI.exec(w.name)?.[0];
     return railCell(h_flex()
       .id(`space-${w.id}`)
@@ -665,9 +711,9 @@ export class SpaceList {
       .child(div().absolute().right(2).text_size(10).text_color(tone(t, w.status)).child(glyph(w.status))));
   }
 
-  rows(t, collapsed, sp) {
+  rows(t: Theme, collapsed: boolean, sp: SpaceInfo[]): Element[] {
     const ms = machines();
-    const colors = { ...(shared("space.colors") ?? {}) };
+    const colors = { ...(shared("space.colors") as Record<string, string> ?? {}) };
     let changed = false;
     // Absent spaces can be on a machine whose layout has not loaded yet.
     if (sp.length && this.machinesLoaded && ms.length && ms.every(m => m.layout === "ready")
@@ -679,7 +725,7 @@ export class SpaceList {
         changed = true;
       }
     }
-    const counts = new Map(PALETTE.map(([token]) => [token, 0]));
+    const counts = new Map<string, number>(PALETTE.map(([token]) => [token, 0]));
     for (const color of Object.values(colors)) if (counts.has(color)) counts.set(color, counts.get(color) + 1);
     for (const p of sp) {
       if (colors[p.id] || p.name === "~") continue;
@@ -697,10 +743,10 @@ export class SpaceList {
 }
 
 // What the terminals of each space say about it: its priority, and the space it was made from.
-function spaceLabels(sp) {
+function spaceLabels(sp: SpaceInfo[]) {
   const ps = panes();
-  const all = terminals();
-  const prio = {}, parents = {};
+  const all = terminals() as CoreTerminal[];
+  const prio: Record<string, Priority> = {}, parents: Record<string, string> = {};
   for (const s of sp) {
     const p = spacePriority(s, ps, all);
     if (p) prio[s.id] = p;

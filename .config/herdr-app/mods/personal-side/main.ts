@@ -1,16 +1,31 @@
 import { View, div, image } from "gpui-kit";
+import type { AsyncContext, ClickEvent, Context, Element } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { agents, checking, focused, keys, layout, openOverlay, props, run, setShared, shared, spaces, theme, updates, window } from "herdr";
 import { AgentList, groupedBySpace } from "./agents.js";
 import { SidebarMenu, formatShortcut, icon } from "./menus.js";
+import type { SideProps } from "./menus.js";
+import type { Theme } from "./rows.js";
 import { SpaceList } from "./spaces.js";
 import { UsageList } from "./usage.js";
 import { MachineStats } from "./machine.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, sidebarMode, rememberWidth, toggleSidebar } from "./sidebar.js";
+import type { LayoutNode } from "./sidebar.js";
 
 export default class SheetSide extends View {
-  init(_props, cx) {
-    const options = props();
+  declare menu: SidebarMenu;
+  declare part: string;
+  declare spaces: SpaceList;
+  declare scroll: ScrollHandle;
+  declare agents: AgentList;
+  declare usage: UsageList;
+  declare machine: MachineStats;
+  declare revealed: string;
+  declare revealedAt: number;
+  declare narrow: boolean;
+
+  init(_props: unknown, cx: AsyncContext) {
+    const options = props() as SideProps;
     if (options?.menu) { this.menu = new SidebarMenu(options, cx); return; }
     this.part = options?.part ?? "spaces";
     const persist = !checking();
@@ -37,13 +52,13 @@ export default class SheetSide extends View {
     if (current !== pane) setShared("nav.panes", [pane, current]);
   }
 
-  button(t, id, glyph, label, action) {
+  button(t: Theme, id: string, glyph: string, label: string, action: (event: ClickEvent, cx: Context) => void) {
     return h_flex().id(id).size(26).flex_none().items_center().justify_center().rounded(7)
       .text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().tooltip(label)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(action).child(icon(glyph, 15));
   }
 
-  search(t, mac, width) {
+  search(t: Theme, mac: boolean, width: number) {
     const hint = formatShortcut(keys().find(k => k.section === "global" && k.action === "app.palette")?.keys, mac);
     return h_flex().id("sheet-search").h(28).flex_1().min_w(0).items_center().px(9).gap(8).rounded(7)
       .bg(t.hover).text_color(t.dim).hover(s => s.bg(t.selected).text_color(t.foreground)).cursor_pointer()
@@ -53,7 +68,7 @@ export default class SheetSide extends View {
       .when(Boolean(hint) && width >= 210, el => el.child(div().flex_none().text_size(11).child(hint)));
   }
 
-  top(t, narrow, mac, width) {
+  top(t: Theme, narrow: boolean, mac: boolean, width: number) {
     const label = narrow ? "Expand sidebar" : sidebarMode() === "hide" ? "Hide sidebar" : "Fold sidebar";
     const toggle = this.button(t, "sheet-sidebar-toggle", "sidebar", label,
       toggleSidebar);
@@ -72,7 +87,7 @@ export default class SheetSide extends View {
 
   // "Agents 12": the window has no status row to count them. Grouped by space, no
   // "Needs you" group says how many need you, so the heading does.
-  agentsTitle(t) {
+  agentsTitle(t: Theme) {
     const list = agents();
     const needs = groupedBySpace() ? list.filter(a => a.status === "blocked").length : 0;
     return h_flex().gap(6).items_center().child("Agents")
@@ -80,12 +95,12 @@ export default class SheetSide extends View {
       .when(needs > 0, el => el.child(div().text_color(t.blocked).child(`${needs} ${needs === 1 ? "needs" : "need"} you`)));
   }
 
-  heading(t, title) {
+  heading(t: Theme, title: Element | string) {
     return h_flex().h(30).flex_none().px(8).items_center().justify_between()
       .text_size(11.5).font_medium().text_color(t.dim).child(title);
   }
 
-  footer(t, narrow) {
+  footer(t: Theme, narrow: boolean) {
     const machine = spaces().find(s => s.active)?.machine ?? null;
     const label = machine ?? "This computer";
     const openMachines = () => openOverlay({ mod: "personal-side", kind: "popup", width: 220, height: 320,
@@ -109,13 +124,13 @@ export default class SheetSide extends View {
     if (this.spaces.activeAt >= 0) this.scroll.scroll_to_item(this.spaces.activeAt);
   }
 
-  cancelSpaceDrag(cx) {
+  cancelSpaceDrag(cx: Context) {
     if (this.spaces.pressed === null) return;
     this.spaces.pressed = this.spaces.over = null;
     cx.notify();
   }
 
-  spaceList(t, narrow, mac, width) {
+  spaceList(t: Theme, narrow: boolean, mac: boolean, width: number) {
     const searchRow = mac && !narrow && !window()?.fullscreen;
     const allSpaces = spaces();
     const spaceRows = this.spaces.rows(t, narrow, allSpaces);
@@ -145,7 +160,7 @@ export default class SheetSide extends View {
         .children(spaceRows));
   }
 
-  agentList(t, narrow) {
+  agentList(t: Theme, narrow: boolean) {
     const grouped = groupedBySpace();
     const sort = this.button(t, "sheet-agent-sort", grouped ? "layers" : "clock",
       `Sort agents: ${grouped ? "Grouped by space" : "Priority"}`,
@@ -162,10 +177,10 @@ export default class SheetSide extends View {
           .on_click(toggleSidebar).child("»"))));
   }
 
-  render(cx) {
-    const t = theme();
+  render(cx: Context) {
+    const t = theme() as Theme;
     if (this.menu) return this.menu.render(t);
-    const root = layout();
+    const root = layout() as LayoutNode;
     const node = findNode(root, SIDEBAR.id);
     const width = node?.size?.px ?? DEFAULT_SIDEBAR_WIDTH;
     const narrow = !expanded(width);

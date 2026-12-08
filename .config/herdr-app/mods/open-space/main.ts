@@ -5,12 +5,37 @@
 // pick:<n> (the n-th shown row, 1-based), dir:<path>.
 
 import { View, div } from "gpui-kit";
+import type { AsyncContext, Color, Context, FocusHandle } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { exec, hc, run, theme, focused, machines, props, closeOverlay, nextCommand, checking } from "herdr";
+import type { Props } from "gpui-shell";
+
+interface Origin {
+  machine: string | null;
+  cwd: string | null;
+}
+
+interface RepoList {
+  state: "loading" | "ready" | "error";
+  root: string | null;
+  home: string | null;
+  repos: { path: string; name: string }[];
+  promise?: Promise<void>;
+}
+
+type Row =
+  | { kind: "cwd" | "repo"; path: string; label: string }
+  | { kind: "info" | "error"; label: string };
+
+interface SpaceNewResult {
+  space?: string;
+  terminal?: string;
+  error?: string;
+}
 
 const PRIORITIES = ["P1", "P2", "P3"];
 // NOTE: keep in step with the priority colors the sidebar draws.
-const PRIORITY_COLORS = { P1: "#e06c75", P2: "#e5c07b", P3: "#98c379" };
+const PRIORITY_COLORS: Record<string, Color> = { P1: "#e06c75", P2: "#e5c07b", P3: "#98c379" };
 
 // Globbing host/owner/repo is much faster than ghq list, which walks the whole root.
 // A linked worktree has a .git file, so only primary checkouts match. The first line
@@ -19,11 +44,11 @@ const LIST_SCRIPT = 'root=$(ghq root 2>/dev/null); [ -n "$root" ] || root="$HOME
   'printf "#\\t%s\\t%s\\n" "$root" "$HOME"; ' +
   'for g in "$root"/*/*/*/.git/; do [ -d "$g" ] || continue; d=${g%/.git/}; printf "%s\\t%s\\n" "$d" "${d#"$root"/}"; done';
 
-const basename = (p) => p.replace(/\/+$/, "").split("/").pop() || p;
+const basename = (p: string) => p.replace(/\/+$/, "").split("/").pop() || p;
 
 // fzf-like: every space-separated term must appear in order (case-insensitive);
 // contiguous matches rank first, then the original order.
-function score(text, query) {
+function score(text: string, query: string): number | null {
   const s = text.toLowerCase();
   let total = 0;
   for (const term of query.toLowerCase().split(/\s+/).filter(Boolean)) {
@@ -40,7 +65,20 @@ function score(text, query) {
 }
 
 export default class OpenSpace extends View {
-  init(_props, cx) {
+  declare origin: Origin;
+  declare machine: string | null;
+  declare priority: string;
+  declare query: string;
+  declare at: number;
+  declare lists: Map<string, RepoList>;
+  declare originRepo: string | null;
+  declare host: string | null;
+  declare busy: boolean;
+  declare error: string | null;
+  declare handle: FocusHandle;
+  declare scroll: ScrollHandle;
+
+  init(_props: Props, cx: AsyncContext) {
     const f = focused();
     const address = f?.terminal ?? "";
     // A terminal on another machine is addressed "<machine>/<id>".
@@ -80,16 +118,16 @@ export default class OpenSpace extends View {
     });
   }
 
-  key(m) {
+  key(m: string | null) {
     return m ?? "";
   }
 
   // Lists the repositories of a machine once; a failed list is tried again when asked.
-  load(machine) {
+  load(machine: string | null): Promise<void> {
     const k = this.key(machine);
     const cur = this.lists.get(k);
     if (cur && cur.state !== "error") return cur.promise;
-    const entry = { state: "loading", root: null, home: null, repos: [] };
+    const entry: RepoList = { state: "loading", root: null, home: null, repos: [] };
     entry.promise = (async () => {
       try {
         const r = await exec("sh", ["-c", LIST_SCRIPT], { on: machine, timeout: 10000 });
@@ -110,7 +148,7 @@ export default class OpenSpace extends View {
   }
 
   // The ghq name of the repository the folder belongs to, also from a linked worktree or a subfolder.
-  async repoOf({ machine, cwd }) {
+  async repoOf({ machine, cwd }: Origin): Promise<string | null> {
     const list = this.lists.get(this.key(machine));
     if (!cwd || !list?.root) return null;
     try {
@@ -136,8 +174,8 @@ export default class OpenSpace extends View {
     return this.machine ?? this.host ?? "this computer";
   }
 
-  rows() {
-    const out = [];
+  rows(): Row[] {
+    const out: Row[] = [];
     const here = this.machine === this.origin.machine;
     if (here && this.origin.cwd) out.push({ kind: "cwd", path: this.origin.cwd, label: "+ " + this.cwdLabel() });
     const list = this.lists.get(this.key(this.machine));
@@ -158,7 +196,7 @@ export default class OpenSpace extends View {
   }
 
   // This computer first, then every other machine, then back.
-  nextMachine(cx) {
+  nextMachine(cx: Context) {
     const cycle = [null, ...machines().map((m) => m.name).filter((n) => n !== null)];
     const i = cycle.indexOf(this.machine);
     this.machine = cycle[(i + 1) % cycle.length] ?? null;
@@ -168,12 +206,12 @@ export default class OpenSpace extends View {
     cx.spawn(async (cx) => { await p; cx.notify(); });
   }
 
-  movePriority(by) {
+  movePriority(by: number) {
     const i = PRIORITIES.indexOf(this.priority);
     this.priority = PRIORITIES[(i + by + PRIORITIES.length) % PRIORITIES.length];
   }
 
-  setQuery(q) {
+  setQuery(q: string) {
     this.query = q;
     this.at = 0;
   }
@@ -182,7 +220,7 @@ export default class OpenSpace extends View {
     closeOverlay(props().overlay);
   }
 
-  async choose(r) {
+  async choose(r: Row) {
     if (!r || this.busy) return;
     if (r.kind === "error") {
       this.lists.delete(this.key(this.machine));
@@ -192,7 +230,7 @@ export default class OpenSpace extends View {
     if (r.kind === "cwd" || r.kind === "repo") await this.create(r.path);
   }
 
-  async create(dir) {
+  async create(dir: string) {
     this.busy = true;
     this.error = null;
     const machine = this.machine;
@@ -200,7 +238,7 @@ export default class OpenSpace extends View {
       // focus false keeps this overlay open until the label is set; the space is shown after.
       const r = await exec("herdr-app", ["do", "space.new", "--name", basename(dir), "--folder", dir,
         "--argv", JSON.stringify(["claude"]), "--machine", machine ?? "", "--focus", "false"]);
-      let made = {};
+      let made: SpaceNewResult = {};
       try { made = JSON.parse(r.stdout); } catch {}
       if (r.code !== 0 || !made.space) throw new Error(made.error || r.stderr.trim() || r.stdout.trim() || "space.new failed");
       if (made.terminal) {
@@ -211,12 +249,12 @@ export default class OpenSpace extends View {
       run("space.select", { id: made.space });
       this.close();
     } catch (e) {
-      this.error = String(e?.message ?? e);
+      this.error = String((e as Error)?.message ?? e);
     }
     this.busy = false;
   }
 
-  async command(c, cx) {
+  async command(c: string, cx: Context) {
     const [name, ...rest] = c.split(":");
     const arg = rest.join(":");
     if (name === "machine") this.nextMachine(cx);
@@ -229,19 +267,19 @@ export default class OpenSpace extends View {
   }
 
   render() {
-    const t = theme();
+    const t = theme() as Record<string, Color>;
     const rows = this.rows();
     this.at = Math.max(0, Math.min(this.at, rows.length - 1));
     const sel = rows[this.at];
     const pickable = rows.filter((r) => r.kind === "cwd" || r.kind === "repo").length;
 
-    const chip = (p) =>
+    const chip = (p: string) =>
       div().px(6).py(1).rounded(5).text_size(12).border_1()
         .when(p === this.priority, (el) => el.font_bold().text_color(PRIORITY_COLORS[p]).border_color(PRIORITY_COLORS[p]))
         .when(p !== this.priority, (el) => el.text_color(t.dim).border_color(t.popover))
         .child(p);
 
-    const row = (r, i) =>
+    const row = (r: Row, i: number) =>
       h_flex().id("os-row-" + i).px(10).h(28).flex_none().items_center().rounded(6).cursor_pointer()
         .text_color(r.kind === "error" ? t.blocked : r.kind === "info" ? t.dim : t.foreground)
         .when(r === sel, (el) => el.bg(t.selected))
