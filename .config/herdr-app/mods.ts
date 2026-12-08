@@ -4,7 +4,7 @@
 //   bun mods.ts check   runs tsc on every mod that has a tsconfig.json
 import tsBlankSpace from "ts-blank-space";
 import { existsSync, watch } from "node:fs";
-import { lutimes, readdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { copyFile, lutimes, readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 const modsDir = join(import.meta.dir, "mods");
@@ -66,11 +66,26 @@ async function buildAll(): Promise<boolean> {
   return results.every(Boolean);
 }
 
+// gpui-kit.d.ts is written by the app into the installed mod and is not committed, so a worktree
+// takes it from the installed copy of the same mod.
+async function ensureTypes(dir: string): Promise<boolean> {
+  const types = join(dir, "gpui-kit.d.ts");
+  if (existsSync(types)) return true;
+  const installed = join(installedModsDir, basename(dir), "gpui-kit.d.ts");
+  if (!existsSync(installed)) {
+    console.error(`${types} is missing. Herdr writes it when it loads the mod.`);
+    return false;
+  }
+  await copyFile(installed, types);
+  return true;
+}
+
 async function check(): Promise<boolean> {
   const tsc = join(import.meta.dir, "node_modules", ".bin", "tsc");
   const dirs = (await modDirs()).filter((dir) => existsSync(join(dir, "tsconfig.json")));
   const codes = await Promise.all(
     dirs.map(async (dir) => {
+      if (!(await ensureTypes(dir))) return 1;
       const proc = Bun.spawn([tsc, "-p", dir, "--pretty", "false"], { stdout: "pipe", stderr: "pipe" });
       const output = (await new Response(proc.stdout).text()) + (await new Response(proc.stderr).text());
       const code = await proc.exited;
