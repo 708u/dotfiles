@@ -1,12 +1,55 @@
 import { div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, terminals, focused, spaces, machines, hc, run, shared, setAgentOrder, window, layoutOptions } from "herdr";
-import { stateSymbol, isClaude, workTitle, tokenLine, stateToken, machineToken, modelToken, effortToken, ctxToken, subagentsToken, iconToken } from "./rows.js";
+import { agents, terminals, panes, focused, spaces, hc, run, shared, setAgentOrder, window, layoutOptions } from "herdr";
+import { claudeDetail, isClaude } from "./rows.js";
 
 const rank = { blocked: 4, done: 3, working: 2, idle: 1 };
 const urgency = status => rank[status] ?? 0;
 const sections = { blocked: "Needs you", done: "Done", working: "Working", idle: "Idle" };
 export const groupedBySpace = () => shared("agents.sort") === "grouped";
+
+// Keep the same title rules as the shipped Agents list.
+const clean = s => (s ?? "").replace(/^(?:\[ [!.] \] |[✋⏳]\uFE0F?(?=\s)|(?!(?:\p{Emoji}\uFE0F|[#*]\u20E3))[^\p{L}\p{N}\p{Ps}\p{Pi}\p{Emoji_Presentation}])+/u, "").trim();
+
+function labelsFor(list) {
+  const leads = new Map();
+  for (const pane of panes()) {
+    if (!pane.terminal) continue;
+    const lead = leads.get(pane.tab);
+    if (!lead || (!lead.program?.agent && (pane.program?.agent || (!lead.focused && pane.focused)))) leads.set(pane.tab, pane);
+  }
+  const tabs = new Map(spaces().flatMap(s => s.tabs).map(tab => [tab.id, tab]));
+  const counts = new Map();
+  for (const a of list) counts.set(a.tab, (counts.get(a.tab) ?? 0) + 1);
+  const labels = new Map();
+  const seen = new Map();
+  for (const a of list) {
+    const tab = tabs.get(a.tab);
+    const many = counts.get(a.tab) > 1;
+    const lead = many ? a : leads.get(a.tab);
+    const program = lead?.program?.name;
+    const live = clean(lead?.title);
+    const path = /^[~/]|^[A-Za-z]:\\/.test((lead?.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
+    const telling = live && live !== (lead?.terminal ?? lead?.address) && live !== program && !path && !live.includes("@") && live.toLowerCase() !== lead?.program?.key;
+    const label = tab ? ((tab.name === program || !tab.named || many) && telling ? live : tab.name) : a.title || a.program?.name || "";
+    const detail = /^\d+$/.test(label) ? null : label;
+    const key = JSON.stringify([a.space_name, detail]);
+    seen.set(key, (seen.get(key) ?? 0) + 1);
+    labels.set(a.address, { label, detail, key });
+  }
+  for (const entry of labels.values()) {
+    if (entry.detail === null && seen.get(entry.key) > 1) entry.detail = entry.label;
+  }
+  return labels;
+}
+
+function age(ms) {
+  const minutes = Math.floor(ms / 60000);
+  if (minutes < 1) return "<1m";
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
+}
 
 function appIcon(program, size, t) {
   if (!program?.icon) return null;
@@ -15,9 +58,14 @@ function appIcon(program, size, t) {
     : image(program.icon).size(size).flex_none();
 }
 
-// The TUI's state symbols here too (status_indicators = "symbols"), in the theme's state colors.
-function mark(t, status) {
-  return h_flex().w(14).flex_none().items_center().justify_center().text_color(t[status] ?? t.unknown).child(stateSymbol(status));
+function mark(t, status, compact = false) {
+  if (status === "blocked") return h_flex().h(18).px(compact ? 4 : 6).flex_none().items_center().justify_center().rounded(5)
+    .bg(t.blocked + "26").text_color(t.blocked).text_size(10.5).font_semibold().child(compact ? "!" : "Needs you");
+  const slot = h_flex().w(14).flex_none().items_center().justify_center();
+  if (status === "working") return slot.child(svg("mods/workspace-chrome/spinner.svg").size(12).text_color(t.working).spin(900));
+  const dot = div().size(7).rounded_full();
+  if (status === "idle") return slot.child(dot.border(1.5).border_color(t.idle ?? t.dim));
+  return status === "done" ? slot.child(dot.bg(t.done)) : slot;
 }
 
 // Agent address -> helpers folded (true) or shown (false), as the person last chose. Read fresh
@@ -33,8 +81,7 @@ const saveHelperChoices = choices => localStorage.setItem("helpers.folded", JSON
 export class AgentList {
   constructor(cx, persist) {
     this.persist = persist;
-    // Open until the person folds it: the TUI lists idle agents too.
-    this.idleOpen = localStorage.getItem("idle.open") !== "false";
+    this.idleOpen = localStorage.getItem("idle.open") === "true";
     this.folded = new Set();
     this.pendingPins = new Map();
     this.writingPins = new Set();
@@ -138,61 +185,57 @@ export class AgentList {
     if (this.persist) localStorage.setItem("agents.changed", JSON.stringify(this.changed));
   }
 
-  // The TUI's rows: state, machine, space and branch; what the work is; the agent and, for Claude Code,
-  // the model, effort, context and subagents its statusline and hooks put on the terminal's labels.
-  row(t, a, members, folded, forced, view) {
+  row(t, a, { label, detail }, members, now, byPriority, folded, forced, labels) {
     const toggle = (_e, cx) => {
       cx.stop_propagation();
       saveHelperChoices({ ...helperChoices(), [a.address]: !folded });
       cx.notify();
     };
+    const duration = age(now - this.changed[a.address].at);
     const machine = a.address.includes("/") ? a.address.split("/")[0] : null;
-    const labels = view.labels.get(a.address) ?? {};
-    const claude = isClaude(a);
+    const pic = appIcon(a.program, 15, t);
+    const full = byPriority || a.pinned;
+    const title = full ? a.space_name || label : detail ?? (/^\d+$/.test(label) ? a.program?.name || label : label);
     const helperStatus = members.reduce((top, kid) => urgency(kid.status) > urgency(top) ? kid.status : top, null);
-    const head = tokenLine(t, [
-      stateToken(t, a.status),
-      view.machines ? machineToken(t, machine ?? "Local") : null,
-      { text: a.space_name, color: a.status === "idle" && !a.focused ? t.muted : t.foreground, fixed: true },
-      claude ? { text: labels["cc.branch"] } : null,
-    ]);
-    const work = claude
-      ? workTitle({ paneName: a.pane_name, tab: view.tabs.get(a.tab), title: a.title, program: a.program, terminal: a.address })
-      : a.tab_name;
-    const detail = claude
-      ? [iconToken(a.program, "#d97757"), modelToken(t, labels["cc.model"]), effortToken(t, labels["cc.effort"]),
-        ctxToken(labels["cc.ctx"]), subagentsToken(labels["cc.subagents"])]
-      : [{ text: a.program?.name }];
-    const controls = h_flex().flex_none().gap(4).items_center()
-      .when(members.length > 0, el => el.child(h_flex().id(`helper-fold-${a.address}`).gap(2).flex_none().items_center()
-        .text_size(11.5).text_color(folded ? t[helperStatus] ?? t.dim : t.dim)
-        .when(!forced, btn => btn.h(18).px(3).rounded(4).cursor_pointer()
-          .hover(s => s.bg(t.hover).text_color(t.foreground))
-          .on_click(toggle).tooltip(folded ? "Show helpers" : "Hide helpers"))
-        .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11))
-        .when(folded, btn => btn.child(String(members.length)))))
-      .when(this.hovered === a.address, el => el.child(
-        div().id(`pin-${a.address}`).p(2).rounded(4).flex_none().text_color(t.dim).cursor_pointer()
-          .hover(s => s.bg(t.hover).text_color(t.foreground))
-          .tooltip(a.pinned ? "Unpin" : "Pin to the top")
-          .on_click((_e, cx) => {
-            cx.stop_propagation();
-            this.togglePin(a, cx);
-          })
-          .child(svg(`mods/workspace-chrome/${a.pinned ? "pin-off" : "pin"}.svg`).size(13))));
-    return v_flex().id(`agent-${a.address}`).px(8).py(4).rounded(7).flex_none().line_height("18px")
+    // Claude Code's statusline and hooks put these on its terminal's labels.
+    const info = isClaude(a) ? claudeDetail(t, labels ?? {}) : null;
+    return v_flex().id(`agent-${a.address}`).px(8).rounded(7).flex_none()
       .when(a.focused, el => el.bg(t.selected))
       .hover(s => s.bg(t.hover)).cursor_pointer()
-      .tooltip([a.space_name, a.tab_name, machine].filter(Boolean).join(" · "))
+      .tooltip([a.space_name, detail, machine].filter(Boolean).join(" · "))
       .on_hover((over, cx) => {
         if (over) this.hovered = a.address;
         else if (this.hovered === a.address) this.hovered = null;
         cx.notify();
       })
       .on_click(() => run("pane.focus", { pane: a.pane }))
-      .child(h_flex().gap(6).items_center().child(head.flex_1()).child(controls))
-      .child(tokenLine(t, [{ text: work }]).text_size(12.5))
-      .child(tokenLine(t, detail).text_size(12));
+      .child(h_flex().h(30).gap(7).items_center()
+        .when(Boolean(pic), el => el.child(div().id(`agent-icon-${a.address}`).flex_none().child(pic)
+          .when(members.length > 0 && !forced, icon => icon.on_click(toggle))))
+        .child(h_flex().flex_1().min_w(0).items_center().gap(5)
+          .child(div().min_w(0).max_w(full && detail ? 112 : 200).truncate().text_color(a.status === "idle" && !a.focused ? t.muted : t.foreground).child(title))
+          .when(full && Boolean(detail), el => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`· ${detail}`))))
+        .when(Boolean(machine), el => el.child(div().text_size(10).text_color(t.dim).child(machine)))
+        .when(members.length > 0, el => el.child(h_flex().id(`helper-fold-${a.address}`).gap(2).flex_none().items_center()
+          .text_size(11.5).text_color(folded ? t[helperStatus] ?? t.dim : t.dim)
+          .when(!forced, btn => btn.h(18).px(3).rounded(4).cursor_pointer()
+            .hover(s => s.bg(t.hover).text_color(t.foreground))
+            .on_click(toggle).tooltip(folded ? "Show helpers" : "Hide helpers"))
+          .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11))
+          .when(folded, btn => btn.child(String(members.length)))))
+        .when(this.hovered === a.address, el => el.child(
+          div().id(`pin-${a.address}`).p(2).rounded(4).flex_none().text_color(t.dim).cursor_pointer()
+            .hover(s => s.bg(t.hover).text_color(t.foreground))
+            .tooltip(a.pinned ? "Unpin" : "Pin to the top")
+            .on_click((_e, cx) => {
+              cx.stop_propagation();
+              this.togglePin(a, cx);
+            })
+            .child(svg(`mods/workspace-chrome/${a.pinned ? "pin-off" : "pin"}.svg`).size(13))))
+        .when(this.hovered !== a.address, el => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(duration)))
+        .child(mark(t, a.status, byPriority && !a.pinned)))
+      // Under the title, where the icon and its gap end.
+      .when(Boolean(info), el => el.child(info.mt(-6).mb(5).when(Boolean(pic), line => line.pl(22)).text_size(11)));
   }
 
   subRow(t, parent, { terminal: k, status, lines }, shown, listed, byPriority) {
@@ -258,12 +301,8 @@ export class AgentList {
       .child(h_flex().flex_1().min_w(0).justify_end().child(appIcon(a.program, 15, t) ?? div().text_color(a.focused ? t.foreground : t.muted).child(String(i + 1))))
       .child(mark(t, a.status, true))));
 
-    const view = {
-      labels: new Map(all.map(k => [k.address, k.labels ?? {}])),
-      tabs: new Map(spaces().flatMap(s => s.tabs).map(tab => [tab.id, tab])),
-      // As in the TUI, the machine shows only once there is more than one.
-      machines: machines().length > 1 || list.some(a => a.address.includes("/")),
-    };
+    const titles = labelsFor(ordered.map(({ agent }) => agent));
+    const labels = new Map(all.map(k => [k.address, k.labels]));
     const shown = focused()?.agent;
     const groups = pinned.length ? [{ id: "pinned", label: "Pinned", members: pinned }] : [];
     for (const item of rest) {
@@ -298,7 +337,7 @@ export class AgentList {
         const forced = kids.some(k => k.status === "blocked");
         // Until the person chooses, the layout's option decides; a helper that needs you always shows.
         const folded = (choices[a.address] ?? layoutOptions().helpers === "folded") && !forced;
-        return [this.row(t, a, kids, folded, forced, view),
+        return [this.row(t, a, titles.get(a.address), kids, now, byPriority, folded, forced, labels.get(a.address)),
           ...(folded ? [] : kids.map(k => this.subRow(t, a.address, k, shown, listed, byPriority)))];
       }) : [])];
     });

@@ -1,7 +1,10 @@
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { closeOverlay, exec, keys, machines, openOverlay, panes, props, run, setShared, shared, spaces, window } from "herdr";
+import { closeOverlay, exec, keys, machines, openOverlay, panes, props, run, setShared, shared, spaces, terminals, window } from "herdr";
 import { coreMachines, DEFAULT_COLOR, PALETTE, markFill, place } from "./spaces.js";
+import { PRIORITIES, PRIORITY_COLORS, setSpacePriority, spacePriority } from "./rows.js";
+
+const PRIORITY_CHOICES = [...PRIORITIES, null];
 
 export function formatShortcut(keys, mac) {
   const labels = mac
@@ -59,6 +62,8 @@ export class SidebarMenu {
     this.options = options;
     this.at = 0;
     this.colors = false;
+    this.priorities = false;
+    this.priorityAt = -1;
     this.focus = cx.focus_handle();
     this.focus.focus();
     if (options.menu !== "space") {
@@ -126,6 +131,8 @@ export class SidebarMenu {
       ...(this.git ? [worktree("New worktree", "new"), worktree("Open worktree", "open")] : []),
       ...(this.git === "linked" ? [worktree("Remove worktree", "remove")] : []),
       { label: "Color", icon: "circle-check", action: () => { this.colors = !this.colors; this.colorAt = -1; } },
+      { label: "Priority", icon: "layers", hint: this.priority() ?? "None",
+        action: () => { this.priorities = !this.priorities; this.priorityAt = -1; } },
       { ...command("Close", "x", "space.close"), separated: true },
     ];
   }
@@ -136,6 +143,20 @@ export class SidebarMenu {
     closeOverlay(props().overlay);
   }
 
+  priority() {
+    const space = spaces().find(s => s.id === this.options.space);
+    return space ? spacePriority(space, panes(), terminals()) : null;
+  }
+
+  choosePriority(value, cx) {
+    const space = spaces().find(s => s.id === this.options.space);
+    const overlay = props().overlay;
+    cx.spawn(async () => {
+      try { if (space) await setSpacePriority(space, value); } catch {}
+      closeOverlay(overlay);
+    });
+  }
+
   render(t) {
     const menu = this.options.menu === "space" ? this.spaceItems() : this.machines();
     const selected = shared("space.colors")?.[this.options.space] ?? DEFAULT_COLOR;
@@ -143,18 +164,25 @@ export class SidebarMenu {
       .when(Boolean(this.scroll) && menu.length > 9, el => el.h(300).overflow_y_scrollbar().mode("hover").track_scroll(this.scroll))
       .on_key_down((e, cx) => {
         if (e.key === "escape") {
-          if (this.colors) { this.colors = false; this.colorAt = -1; }
+          if (this.priorities) { this.priorities = false; this.priorityAt = -1; }
+          else if (this.colors) { this.colors = false; this.colorAt = -1; }
           else closeOverlay(props().overlay);
         } else if (e.key === "up" || e.key === "down") {
           this.colorAt = -1;
+          this.priorityAt = -1;
           this.at = (this.at + (e.key === "down" ? 1 : menu.length - 1)) % menu.length;
           this.scroll?.scroll_to_item(this.at);
+        } else if (this.priorities && menu[this.at]?.label === "Priority" && (e.key === "left" || e.key === "right")) {
+          const count = PRIORITY_CHOICES.length;
+          this.priorityAt = this.priorityAt < 0 ? (e.key === "right" ? 0 : count - 1)
+            : (this.priorityAt + (e.key === "right" ? 1 : count - 1)) % count;
         } else if (this.colors && (e.key === "left" || e.key === "right")) {
           const count = PALETTE.length;
           this.colorAt = this.colorAt < 0 ? (e.key === "right" ? 0 : count - 1)
             : (this.colorAt + (e.key === "right" ? 1 : count - 1)) % count;
         } else if (e.key === "enter") {
-          if (this.colors && this.colorAt >= 0) this.chooseColor(PALETTE[this.colorAt][0]);
+          if (this.priorities && this.priorityAt >= 0) this.choosePriority(PRIORITY_CHOICES[this.priorityAt], cx);
+          else if (this.colors && this.colorAt >= 0) this.chooseColor(PALETTE[this.colorAt][0]);
           else menu[this.at]?.action();
         } else return;
         cx.stop_propagation();
@@ -162,6 +190,7 @@ export class SidebarMenu {
       })
       .children(menu.flatMap((item, i) => {
         const color = item.label === "Color";
+        const priority = item.label === "Priority";
         const row = h_flex().id(`menu-item-${i}`).h(31).px(8).gap(9).rounded(7).items_center().flex_none()
           .text_color(t.foreground).when(i === this.at, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).cursor_pointer()
           .on_click((_e, cx) => {
@@ -173,8 +202,21 @@ export class SidebarMenu {
           .child(div().flex_1().truncate().child(item.label))
           .when(Boolean(item.hint), el => el.child(div().flex_none().text_size(11).text_color(t.dim).child(item.hint)))
           .when(item.checked, el => el.child(icon("check", 14)))
-          .when(color, el => el.child(icon(`chevron-${this.colors ? "down" : "right"}`, 11).text_color(t.dim)));
+          .when(color, el => el.child(icon(`chevron-${this.colors ? "down" : "right"}`, 11).text_color(t.dim)))
+          .when(priority, el => el.child(icon(`chevron-${this.priorities ? "down" : "right"}`, 11).text_color(t.dim)));
         if (item.separated) return [v_flex().flex_none().child(div().mx(7).my(4).h(1).bg(t.border)).child(row)];
+        if (priority) {
+          if (!this.priorities) return [row];
+          const current = this.priority();
+          return [row, h_flex().h(33).px(6).gap(3).items_center().children(PRIORITY_CHOICES.map((value, j) =>
+            h_flex().id(`priority-${value ?? "none"}`).h(28).px(7).gap(4).items_center().justify_center().rounded(5)
+              .cursor_pointer().hover(s => s.bg(t.hover))
+              .when(j === this.priorityAt, el => el.bg(t.selected))
+              .on_click((_e, cx) => this.choosePriority(value, cx))
+              .child(div().text_size(12).when(Boolean(value), el => el.font_bold().text_color(PRIORITY_COLORS[value]))
+                .when(!value, el => el.text_color(t.muted)).child(value ?? "None"))
+              .when(value === current, el => el.child(icon("check", 11).text_color(t.foreground)))))];
+        }
         if (!color || !this.colors) return [row];
         return [row, h_flex().h(33).px(6).gap(3).items_center().children(PALETTE.map(([token, name], j) =>
           h_flex().id(`swatch-${token}`).size(28).items_center().justify_center().rounded(5)

@@ -1,12 +1,13 @@
 // Workspace spaces adapted from Herdr's shipped spaces mod. Worktrees sit under their checkout,
-// grouped by machine when more than one is known, and by priority within a machine. Each row
-// follows the herdr TUI's: state, name, priority, branch, ahead/behind, then the shown tab's work.
-// Click to switch, right-click for its menu, drag to reorder.
+// grouped by machine when more than one is known, and by priority within a machine. After a
+// space's name, its priority, then the repo its first terminal is in now, only where unusual:
+// branch, ahead/behind. Agent state lives in the agents list, not here. Click to
+// switch, right-click for its menu, drag to reorder.
 
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, machines, panes, terminals, run, openOverlay, exec, hc, shared, setShared, watchFolder, window, checking, layoutOptions } from "herdr";
-import { stateSymbol, tokenLine, stateToken, gitToken, workTitle, leadPanes, terminalAddress, PRIORITY_COLORS, priorityRank, validPriority } from "./rows.js";
+import { PRIORITY_COLORS, priorityRank, spacePriority } from "./rows.js";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 // `ps`: panes(), read once by the caller (each read copies every pane).
@@ -32,6 +33,9 @@ function spaceLocations(sp, ps) {
   return { spaceByTab, locations };
 }
 const RAIL_CELL = 32;
+// A space's name and its git tail never shrink below this, so a short one ("api")
+// stays readable instead of turning into an ellipsis next to a long branch.
+const SIDE_MIN = 48;
 const railCell = (el) => h_flex().flex_none().justify_center().child(el);
 const base = (path) => path.replace(/\/+$/, "").split("/").pop();
 // A repo's name from its git folder: the folder holding .git, a bare repo's own
@@ -87,6 +91,10 @@ const colorFill = (t, color) => typeof color === "string" && /^#[0-9a-f]{6}$/i.t
 // selector, modifier or joiner can signal that we matched only part of a glyph.
 const EMOJI = /^(?:[#*0-9]\uFE0F?\u20E3|\p{Regional_Indicator}{2}|(?:\p{Emoji_Presentation}|(?=[\u{1F000}-\u{1FFFF}])\p{Extended_Pictographic}|\p{Extended_Pictographic}(?=\uFE0F)|\p{Emoji_Modifier_Base}(?=\p{Emoji_Modifier}))\uFE0F?[\p{Emoji_Modifier}\u{E0020}-\u{E007F}]*(?:\u200D\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?)*)(?![\p{Grapheme_Extend}\p{Emoji_Modifier}\u200D])/u;
 
+// A space speaks up only when something in it needs you.
+function glyph(status) {
+  return status === "blocked" || status === "done" ? "●" : "·";
+}
 
 function tone(t, status) {
   return t[status] ?? t.unknown;
@@ -115,8 +123,7 @@ export class SpaceList {
     this.pressed = null;
     this.over = null;
     this.activeAt = -1; // the active space's place among the list's children (headers and rows), -1 when not drawn
-    this.prio = {}; // space -> "P1" | "P2" | "P3", the highest of its terminals' space.priority labels
-    this.topics = {}; // space -> what its shown tab's work is
+    this.prio = {}; // space id -> "P1" | "P2" | "P3"
     this.machines = [];
     this.machinesLoaded = false;
     try {
@@ -346,7 +353,7 @@ export class SpaceList {
   }
 
   menu(w) {
-    openOverlay({ mod: "personal-side", kind: "popup", width: 216, height: 260, props: { menu: "space", space: w.id } });
+    openOverlay({ mod: "personal-side", kind: "popup", width: 216, height: 300, props: { menu: "space", space: w.id } });
   }
 
   orderingDue(now, ms) {
@@ -513,25 +520,45 @@ export class SpaceList {
     });
   }
 
+  // Only what's unusual, after the name: "herdr \u00b7 spike \u21912 \u21931". The repo or
+  // branch goes when the name already says it (a worktree is named after its branch),
+  // and master/main go: nearly every space is on one. When the row is full, it
+  // and the name both start from their text's width and give way in proportion.
+  gitTail(g, tree, name, t) {
+    const raw = g.branch ?? "detached";
+    const fullName = name.toLowerCase();
+    const emoji = EMOJI.exec(name)?.[0];
+    const label = emoji ? name.slice(emoji.length).trim().toLowerCase() : fullName;
+    const same = (a) => {
+      const text = a.toLowerCase();
+      return text === fullName || text === label;
+    };
+    const branch = same(raw) || raw === "master" || raw === "main" ? "" : raw;
+    const repo = tree || same(g.name) ? "" : g.name;
+    const where = [repo, branch].filter(Boolean).join(" \u00b7 ");
+    return h_flex()
+      .flex_auto()
+      .min_w(where ? SIDE_MIN : 0)
+      .gap(5)
+      .justify_end()
+      .items_center()
+      .text_size(11.5)
+      .text_color(t.dim)
+      .when(Boolean(where), (el) => el.child(div().min_w(0).max_w(110).truncate().tooltip(where).child(where)))
+      .when(g.ahead > 0, (el) => el.child(div().flex_none().child(`\u2191${g.ahead}`)))
+      .when(g.behind > 0, (el) => el.child(div().flex_none().child(`\u2193${g.behind}`)));
+  }
+
   row({ w, i, g, tree }, t, fill, fromIndex, sp) {
     const on = w.active;
-    const priority = this.prio[w.id] ?? null;
-    const branch = g ? g.branch : w.branch;
-    // The TUI's space rows: state, name, priority, branch and ahead/behind; then the shown tab's work.
-    const head = tokenLine(t, [
-      stateToken(t, w.status),
-      { text: w.name, color: on ? t.foreground : t.muted, fixed: true },
-      priority ? { text: priority, color: PRIORITY_COLORS[priority], bold: true, fixed: true } : null,
-      branch ? { text: branch } : null,
-      g ? gitToken(t, g.ahead, g.behind) : null,
-    ]);
-    const topic = this.topics[w.id];
+    const emoji = EMOJI.exec(w.name)?.[0];
+    const letters = lettersOn();
+    const priority = this.prio[w.id];
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
       .px(8)
-      .py(4)
-      .line_height("18px")
+      .h(tree ? 28 : 30)
       .flex_none()
       .justify_center()
       .rounded(7)
@@ -568,11 +595,20 @@ export class SpaceList {
         cx.notify();
       })
       .on_mouse_down("right", () => this.menu(w))
-      .child(h_flex().gap(7).items_center()
-        .when(Boolean(tree), el => el.pl(22).child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))
-        .child(head.flex_1()))
-      .when(Boolean(topic), el => el.child(tokenLine(t, [{ text: topic, color: t.foreground, bold: true }])
-        .text_size(12.5).when(Boolean(tree), line => line.pl(42))));
+      .child(
+        h_flex()
+          .gap(9)
+          .items_center()
+          .when(Boolean(tree), el => el.pl(22).child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))
+          .when(!tree && letters, el => el.child(letterMark(w.name, fill, 18, 10.5)))
+          .when(!tree && !letters, el => el.child(h_flex().w(15).flex_none().items_center().justify_center()
+            .child(emoji ? div().text_size(13).child(emoji) : div().size(9).rounded(3).bg(fill))))
+          .child(h_flex().flex_initial().min_w(SIDE_MIN).gap(5).items_center()
+            .child(div().min_w(0).truncate().text_color(on ? t.foreground : t.muted).child(emoji && !tree ? w.name.slice(emoji.length).trimStart() : w.name))
+            .when(Boolean(priority), el => el.child(div().flex_none().text_size(11.5).font_bold()
+              .text_color(PRIORITY_COLORS[priority]).child(priority))))
+          .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1()),
+      );
   }
 
   compact({ w }, t, fill) {
@@ -594,7 +630,7 @@ export class SpaceList {
       .child(lettersOn() ? letterMark(w.name, fill, 18, 10.5)
         : emoji ? div().text_size(14).child(emoji)
         : div().size(12).rounded(4).bg(fill).opacity(w.active ? 1 : 0.75))
-      .child(div().absolute().right(2).text_size(10).text_color(tone(t, w.status)).child(stateSymbol(w.status))));
+      .child(div().absolute().right(2).text_size(10).text_color(tone(t, w.status)).child(glyph(w.status))));
   }
 
   rows(t, collapsed, sp) {
@@ -622,28 +658,13 @@ export class SpaceList {
       changed = true;
     }
     if (changed) setShared("space.colors", colors);
-    this.annotate(sp);
+    this.prio = priorities(sp);
     return this.grouped(t, collapsed, sp, ms, colors);
   }
+}
 
-  annotate(sp) {
-    const ps = panes();
-    const leads = leadPanes(ps);
-    const priorities = new Map(terminals().map(k => [k.address, validPriority(k.labels?.["space.priority"])]));
-    const byTab = new Map(sp.flatMap(s => (s.tabs ?? []).map(tab => [tab.id, s])));
-    const prio = {};
-    for (const p of ps) {
-      const s = p.terminal && byTab.get(p.tab);
-      if (!s) continue;
-      const value = priorities.get(terminalAddress(p.terminal, s.machine ?? null));
-      if (value && priorityRank(value) < priorityRank(prio[s.id])) prio[s.id] = value;
-    }
-    this.prio = prio;
-    this.topics = {};
-    for (const s of sp) {
-      const tab = (s.tabs ?? []).find(tab => tab.active);
-      const lead = tab && leads.get(tab.id);
-      this.topics[s.id] = tab ? workTitle({ paneName: lead?.name, tab, title: lead?.title, program: lead?.program, terminal: lead?.terminal }) : "";
-    }
-  }
+function priorities(sp) {
+  const ps = panes();
+  const all = terminals();
+  return Object.fromEntries(sp.map(s => [s.id, spacePriority(s, ps, all)]).filter(([, p]) => p));
 }
