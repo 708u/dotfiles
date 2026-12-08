@@ -110,10 +110,8 @@ export default class Tabs extends View {
 
   // Lives in the space left of the panel buttons and never takes room from the tabs:
   // segments that don't fit are dropped, the least important first.
-  statusArea(t, zoomed) {
+  statusArea(t) {
     const items = [];
-    if (zoomed) items.push({ key: "zoom", el: h_flex().gap(4).items_center().text_color(t.accent)
-      .child(svg("mods/pane/unzoom.svg").size(12)).child("zoom") });
     const v = this.limits;
     if (v) LIMIT_LABELS.forEach((name, i) => {
       const pct = /^\d+$/.test(v[i * 2] ?? "") ? Number(v[i * 2]) : null;
@@ -128,7 +126,7 @@ export default class Tabs extends View {
     const need = list => list.reduce((sum, item) => sum + (this.statusWidths[item.key] ?? 0), 0) + sep * Math.max(0, list.length - 1);
     let shown = items;
     while (shown.length && need(shown) > room) {
-      const drop = ["Fable", "7d", "5h", "zoom"].find(key => shown.some(item => item.key === key));
+      const drop = ["Fable", "7d", "5h"].find(key => shown.some(item => item.key === key));
       shown = shown.filter(item => item.key !== drop);
     }
     const row = [];
@@ -363,7 +361,7 @@ export default class Tabs extends View {
         .when(shown.length > 0, el => el.child(Scrollbar.horizontal("tab-scroll").viewport_from_layout().absolute().top(6).left(0).right(0).h(9))))
       .child(div().h(TAB_HEIGHT).self_end().flex_none().flex().items_center()
         .child(button("tab-new", svg("mods/workspace-chrome/plus.svg").size(15), "New tab", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }))))
-      .child(this.statusArea(t, Boolean(shown[active]?.zoomed)))
+      .child(this.statusArea(t))
       .child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
         .when(panelIcons && enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
         .when(panelIcons && enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
