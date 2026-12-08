@@ -19,13 +19,19 @@ export const isClaude = a => a?.program?.key === "claude" || a?.app === "claude-
 const terminalAddress = (terminal, machine) =>
   machine && !terminal.startsWith(`${machine}/`) ? `${machine}/${terminal}` : terminal;
 
+// A space's id as its machine knows it: what a herdr.space or space.parent label holds.
+export const localSpaceId = (s) => {
+  const machine = s.machine ?? null;
+  return machine && s.id.startsWith(`${machine}/`) ? s.id.slice(machine.length + 1) : s.id;
+};
+
 // A space's terminals: those in its panes, and those labelled for it (labels hold the id local to the machine).
 // `ps`, `all`: panes() and terminals(), read once by the caller.
 export function spaceTerminals(s, ps, all) {
   const machine = s.machine ?? null;
   const tabs = new Set((s.tabs ?? []).map(tab => tab.id));
   const out = new Set(ps.filter(p => p.terminal && tabs.has(p.tab)).map(p => terminalAddress(p.terminal, machine)));
-  const local = machine && s.id.startsWith(`${machine}/`) ? s.id.slice(machine.length + 1) : s.id;
+  const local = localSpaceId(s);
   for (const k of all) {
     const on = k.address.includes("/") ? k.address.split("/")[0] : null;
     if (on === machine && k.labels?.["herdr.space"] === local) out.add(k.address);
@@ -77,6 +83,16 @@ export function spacePriority(s, ps, all) {
     if (value && priorityRank(value) < priorityRank(top)) top = value;
   }
   return top;
+}
+
+// The space a space was made from: the first space.parent label among its terminals, or null.
+export function spaceParent(s, ps, all) {
+  const labels = new Map(all.map(k => [k.address, k.labels]));
+  for (const address of spaceTerminals(s, ps, all)) {
+    const value = labels.get(address)?.["space.parent"];
+    if (value) return value;
+  }
+  return null;
 }
 
 // Labels every terminal of the space, so the priority holds whichever of them the space is read from;

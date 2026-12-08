@@ -7,7 +7,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, machines, panes, terminals, run, openOverlay, exec, hc, shared, setShared, watchFolder, window, checking, layoutOptions } from "herdr";
-import { PRIORITY_COLORS, priorityRank, spacePriority, spaceTopics } from "./rows.js";
+import { PRIORITY_COLORS, localSpaceId, priorityRank, spaceParent, spacePriority, spaceTopics } from "./rows.js";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 // `ps`: panes(), read once by the caller (each read copies every pane).
@@ -136,6 +136,7 @@ export class SpaceList {
     this.over = null;
     this.activeAt = -1; // the active space's place among the list's children (headers and rows), -1 when not drawn
     this.prio = {}; // space id -> "P1" | "P2" | "P3"
+    this.parents = {}; // space id -> the local id of the space it was made from
     this.topics = {}; // space id -> what its shown tab's work is
     this.machines = [];
     this.machinesLoaded = false;
@@ -384,27 +385,41 @@ export class SpaceList {
         this.shown.add(w.id);
       return { w, i, g: this.git[key] ?? null };
     });
-    const mains = new Set(list.filter((r) => r.g && !r.g.linked).map((r) => r.g.repo));
     const prio = id => this.prio[id] ?? null;
-    const mainPrio = new Map();
-    for (const r of list) if (r.g && !r.g.linked && !mainPrio.has(r.g.repo)) mainPrio.set(r.g.repo, prio(r.w.id));
-    // A worktree with a priority of its own leaves its checkout's group so it can sort by it.
-    const nested = (r) => r.g?.linked && mains.has(r.g.repo) && prio(r.w.id) === mainPrio.get(r.g.repo);
-    const worktrees = new Map();
+    const at = (machine, local) => JSON.stringify([machine ?? null, local]);
+    const byLocal = new Map(list.map(r => [at(r.w.machine, localSpaceId(r.w)), r]));
+    const mains = new Map(); // repo -> the first space on its main checkout
+    for (const r of list) if (r.g && !r.g.linked && !mains.has(r.g.repo)) mains.set(r.g.repo, r);
+    // A space sits under the space its terminals name with space.parent, else under its main checkout's.
+    // One with a priority of its own leaves that group so it can sort by it.
+    const parent = new Map(list.map(r => {
+      const named = this.parents[r.w.id];
+      const p = (named && byLocal.get(at(r.w.machine, named))) || (r.g?.linked ? mains.get(r.g.repo) : null) || null;
+      return [r, p && p !== r && (prio(r.w.id) === null || prio(r.w.id) === prio(p.w.id)) ? p : null];
+    }));
+    // Spaces that name each other in a loop have no top: the first of them becomes one.
     for (const r of list) {
-      if (!nested(r)) continue;
-      if (!worktrees.has(r.g.repo)) worktrees.set(r.g.repo, []);
-      worktrees.get(r.g.repo).push({ ...r, tree: true });
+      const seen = new Set();
+      for (let p = r; p; p = parent.get(p)) {
+        if (seen.has(p)) { parent.set(r, null); break; }
+        seen.add(p);
+      }
+    }
+    const kids = new Map();
+    for (const r of list) {
+      const p = parent.get(r);
+      if (!p) continue;
+      if (!kids.has(p)) kids.set(p, []);
+      kids.get(p).push(r);
     }
     let out = [];
-    const placed = new Set(); // repos whose worktrees are listed (under the first of its spaces)
-    for (const r of list) {
-      if (nested(r)) continue;
-      out.push({ ...r, tree: false });
-      if (!r.g || r.g.linked || placed.has(r.g.repo)) continue;
-      placed.add(r.g.repo);
-      for (const k of worktrees.get(r.g.repo) ?? []) out.push(k);
-    }
+    // tree: how deep a space sits under its top; kin: it is a checkout of its parent's repo.
+    const walk = (r, tree) => {
+      const p = parent.get(r);
+      out.push({ ...r, tree, kin: Boolean(p && r.g && p.g && r.g.repo === p.g.repo) });
+      for (const k of kids.get(r) ?? []) walk(k, tree + 1);
+    };
+    for (const r of list) if (!parent.get(r)) walk(r, 0);
     // Each machine's checkouts (with their worktrees) by priority, P1 first and none last, keeping the
     // order within one priority. Each machine keeps its places in the list.
     const units = [];
@@ -562,7 +577,7 @@ export class SpaceList {
       .when(g.behind > 0, (el) => el.child(div().flex_none().child(`\u2193${g.behind}`)));
   }
 
-  row({ w, i, g, tree }, t, fill, fromIndex, sp) {
+  row({ w, i, g, tree, kin }, t, fill, fromIndex, sp) {
     const on = w.active;
     const emoji = EMOJI.exec(w.name)?.[0];
     const letters = lettersOn();
@@ -614,17 +629,17 @@ export class SpaceList {
         h_flex()
           .gap(9)
           .items_center()
-          .when(Boolean(tree), el => el.pl(22))
+          .when(Boolean(tree), el => el.pl(22 * tree))
           .when(!tree && letters, el => el.child(letterMark(w.name, fill, 18, 10.5)))
           .when(Boolean(tree) || !letters, el => el.child(stateMark(t, w.status)))
           .child(h_flex().flex_initial().min_w(SIDE_MIN).gap(5).items_center()
             .child(div().min_w(0).truncate().text_color(on ? t.foreground : t.muted).child(emoji && !tree && letters ? w.name.slice(emoji.length).trimStart() : w.name))
             .when(Boolean(priority), el => el.child(div().flex_none().text_size(11.5).font_bold()
               .text_color(PRIORITY_COLORS[priority]).child(priority))))
-          .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1()),
+          .child(g ? this.gitTail(g, tree && kin, w.name, t) : div().flex_1()),
       )
       // Under the name, where the mark and its gap end.
-      .when(Boolean(topic), el => el.child(div().pl(tree ? 46 : letters ? 27 : 24).truncate()
+      .when(Boolean(topic), el => el.child(div().pl(tree ? 24 + 22 * tree : letters ? 27 : 24).truncate()
         .text_size(12.5).font_bold().text_color(on ? t.foreground : t.muted).child(topic)));
   }
 
@@ -675,14 +690,22 @@ export class SpaceList {
       changed = true;
     }
     if (changed) setShared("space.colors", colors);
-    this.prio = priorities(sp);
+    ({ prio: this.prio, parents: this.parents } = spaceLabels(sp));
     this.topics = spaceTopics(sp, panes());
     return this.grouped(t, collapsed, sp, ms, colors);
   }
 }
 
-function priorities(sp) {
+// What the terminals of each space say about it: its priority, and the space it was made from.
+function spaceLabels(sp) {
   const ps = panes();
   const all = terminals();
-  return Object.fromEntries(sp.map(s => [s.id, spacePriority(s, ps, all)]).filter(([, p]) => p));
+  const prio = {}, parents = {};
+  for (const s of sp) {
+    const p = spacePriority(s, ps, all);
+    if (p) prio[s.id] = p;
+    const from = spaceParent(s, ps, all);
+    if (from) parents[s.id] = from;
+  }
+  return { prio, parents };
 }
