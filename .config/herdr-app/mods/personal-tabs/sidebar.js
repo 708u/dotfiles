@@ -1,7 +1,9 @@
 import { layout, layoutOptions, run, setShared, shared, window } from "herdr";
 
 export const SIDEBAR = { id: "sidebar" };
-export const DEFAULT_SIDEBAR_WIDTH = 268;
+// The herdr TUI's minimum sidebar width: 40 columns of the UI font (a column is half a CJK
+// character, 6.5 px at 13 px) and the lists' padding.
+export const DEFAULT_SIDEBAR_WIDTH = 292;
 export const expanded = width => typeof width === "number" && width >= 160;
 export const railWidth = () => window()?.platform === "macos" ? 76 : 44;
 export const sidebarMode = () => layoutOptions().sidebar_button === "hide" ? "hide" : "rail";
@@ -17,10 +19,9 @@ export function rememberWidth(root, sidebar) {
   if (!sidebar || (!sidebar.hidden && expanded(sidebar.size?.px))) return;
   const key = sidebarWidthKey();
   if (expanded(shared(key))) return;
-  const source = root?.cloned_from?.name;
+  // Not the source layout's width: this layout's default is wider than the shipped one.
   const inherited = [
     sidebar.size?.px,
-    source ? shared(sidebarWidthKey(source)) : null,
     shared("sidebar.width"),
   ].find(expanded);
   if (inherited !== undefined) setShared(key, inherited);
