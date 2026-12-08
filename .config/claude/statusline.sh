@@ -1,5 +1,53 @@
 #!/usr/bin/env bash
 
+# statusline の入力にはモデルごとの週次上限が含まれないため、アカウント (CLAUDE_CONFIG_DIR) ごとに /usage の出力を取得してキャッシュする。statusline 自体はキャッシュを読み込むだけである。
+# NOTE: herdr-app の personal-side mod も同じルールでキャッシュファイル名を導出する。
+usage_cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/claude-statusline"
+usage_account=$(basename "${CLAUDE_CONFIG_DIR:-$HOME/.claude}")
+usage_cache="${usage_cache_dir}/limits-${usage_account#.}.tsv"
+usage_ttl=120
+usage_cache_fresh() {
+  [[ -f "$usage_cache" ]] && (($(date +%s) - $(date -r "$usage_cache" +%s) <= usage_ttl))
+}
+# フェッチに失敗した場合のみ、0 以外の終了ステータスで終了する。別のリフレッシュが実行中の場合、またはキャッシュが最新で --force が指定されていない場合は何もしない。
+refresh_usage_cache() {
+  [[ "${1:-}" != "--force" ]] && usage_cache_fresh && return 0
+  local lock="${usage_cache}.lock"
+  mkdir -p "$usage_cache_dir"
+  # 異常終了で残った lock は取得の所要時間を十分超えたら破棄する
+  if [[ -d "$lock" ]] && (($(date +%s) - $(date -r "$lock" +%s) > 60)); then
+    rmdir "$lock" 2>/dev/null
+  fi
+  mkdir "$lock" 2>/dev/null || return 0
+  local out rows
+  out=$(cd "$usage_cache_dir" && timeout 30 claude -p "/usage" \
+    --setting-sources "" --strict-mcp-config --no-session-persistence 2>/dev/null)
+  # NOTE: /usage の表示文言に依存する。文言が変わると該当項目が - になる
+  # 例: "Current week (Fable): 74% used · resets Oct 31 at 12pm (Asia/Tokyo)"
+  # read の IFS では空 field が詰められるため、欠損は - で埋める
+  parse_row() {
+    local row pct reset_text epoch
+    row=$(grep -F "$1: " <<<"$out" | head -n 1)
+    pct=$(sed -nE 's/.*: ([0-9]+)% used.*/\1/p' <<<"$row")
+    reset_text=$(sed -nE 's/.* resets ([^(]*[^ (]).*/\1/p' <<<"$row")
+    epoch=$(date -d "${reset_text/ at / }" +%s 2>/dev/null)
+    printf '%s\t%s' "${pct:--}" "${epoch:--}"
+  }
+  rows="$(parse_row "Current session")	$(parse_row "Current week (all models)")	$(parse_row "Current week (Fable)")"
+  if [[ "$rows" =~ [0-9] ]]; then
+    printf '%s\n' "$rows" >"${usage_cache}.tmp" &&
+      mv "${usage_cache}.tmp" "$usage_cache"
+  fi
+  rmdir "$lock"
+  [[ "$rows" =~ [0-9] ]]
+}
+
+# herdr-app のサイドバーは、statusline が表示されていないアカウントのキャッシュを更新するためにこのモードを使用する。
+if [[ "${1:-}" == "--refresh-usage" ]]; then
+  refresh_usage_cache "${2:-}"
+  exit
+fi
+
 # Read input from stdin
 input=$(cat)
 
@@ -147,44 +195,9 @@ line2+=("${DIM}dur${RESET} ${MINS}m ${SECS}s")
 if (( lines_added > 0 || lines_removed > 0 )); then
   line2+=("${GREEN}+${lines_added}${RESET} ${RED}-${lines_removed}${RESET}")
 fi
-# statusline の入力に model 別の週間枠が含まれないため、/usage の出力を
-# バックグラウンドで取得して cache する。statusline 自体は cache を読むだけにする
-usage_cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/claude-statusline"
-usage_cache="${usage_cache_dir}/limits.tsv"
-usage_ttl=120
-refresh_usage_cache() {
-  local lock="${usage_cache_dir}/refresh.lock"
-  mkdir -p "$usage_cache_dir"
-  # 異常終了で残った lock は取得の所要時間を十分超えたら破棄する
-  if [[ -d "$lock" ]] && (($(date +%s) - $(date -r "$lock" +%s) > 60)); then
-    rmdir "$lock" 2>/dev/null
-  fi
-  mkdir "$lock" 2>/dev/null || return
-  (
-    out=$(cd "$usage_cache_dir" && timeout 30 claude -p "/usage" \
-      --setting-sources "" --strict-mcp-config --no-session-persistence 2>/dev/null)
-    # NOTE: /usage の表示文言に依存する。文言が変わると該当項目が - になる
-    # 例: "Current week (Fable): 74% used · resets Oct 31 at 12pm (Asia/Tokyo)"
-    # read の IFS では空 field が詰められるため、欠損は - で埋める
-    parse_row() {
-      local row pct reset_text epoch
-      row=$(grep -F "$1: " <<<"$out" | head -n 1)
-      pct=$(sed -nE 's/.*: ([0-9]+)% used.*/\1/p' <<<"$row")
-      reset_text=$(sed -nE 's/.* resets ([^(]*[^ (]).*/\1/p' <<<"$row")
-      epoch=$(date -d "${reset_text/ at / }" +%s 2>/dev/null)
-      printf '%s\t%s' "${pct:--}" "${epoch:--}"
-    }
-    rows="$(parse_row "Current session")	$(parse_row "Current week (all models)")	$(parse_row "Current week (Fable)")"
-    if [[ "$rows" =~ [0-9] ]]; then
-      printf '%s\n' "$rows" >"${usage_cache}.tmp" &&
-        mv "${usage_cache}.tmp" "$usage_cache"
-    fi
-    rmdir "$lock"
-  ) </dev/null >/dev/null 2>&1 &
+if ! usage_cache_fresh; then
+  refresh_usage_cache </dev/null >/dev/null 2>&1 &
   disown
-}
-if [[ ! -f "$usage_cache" ]] || (($(date +%s) - $(date -r "$usage_cache" +%s) > usage_ttl)); then
-  refresh_usage_cache
 fi
 if [[ -f "$usage_cache" ]]; then
   IFS=$'\t' read -r c_five_h c_five_h_reset c_seven_d c_seven_d_reset fable fable_reset <"$usage_cache"
