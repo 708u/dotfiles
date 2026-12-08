@@ -1,7 +1,7 @@
 import { layout, layoutOptions, run, setShared, shared, window } from "herdr";
 
 export const SIDEBAR = { id: "sidebar" };
-// The herdr TUI's minimum sidebar width: 40 columns of the UI font (a column is half a CJK
+// Room for 40 columns of the UI font (a column is half a CJK
 // character, 6.5 px at 13 px) and the lists' padding.
 export const DEFAULT_SIDEBAR_WIDTH = 292;
 export const expanded = width => typeof width === "number" && width >= 160;

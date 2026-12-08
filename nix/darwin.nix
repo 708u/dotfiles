@@ -1,7 +1,7 @@
 { username, hostname, ... }:
 {
   imports = [
-    ./herdr-server.nix
+    ./herdr-core.nix
     ./homebrew.nix
     ./macos-defaults.nix
   ];

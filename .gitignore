@@ -20,9 +20,6 @@ tmp
 # gh credentials
 .config/gh/hosts.yml
 
-# claude: tool-managed files
-.config/claude/hooks/herdr-agent-state.sh
-
 # herdr-app: tool-managed files
 .config/herdr-app/mods/*/gpui-kit.d.ts
 .config/herdr-app/mods/*/jsconfig.json

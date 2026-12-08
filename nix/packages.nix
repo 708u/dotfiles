@@ -49,7 +49,6 @@ in
     golangci-lint
     graphviz
     grpcurl
-    herdr
     herdr-core
     hyperfine
     # jp2a  # nixpkgs で broken

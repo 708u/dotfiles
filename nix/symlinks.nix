@@ -10,9 +10,7 @@ let
 
   # 本体を nix で入れているツールの skill は、本体と同じソースから配置して
   # バージョンを揃える
-  externalSkills = {
-    herdr = "${pkgs.herdr.src}/skills/herdr";
-  };
+  externalSkills = { };
 
   # 外部の skill や、ツールが書き込む skill (claude.ai からの同期など) を
   # リポジトリの外に置くため、~/.claude/skills はディレクトリごとリンクせず
@@ -52,38 +50,19 @@ in
     "gh/config.yml" = {
       source = mkSymlink ".config/gh/config.yml";
     };
-    # ~/.config/herdr には socket や log も置かれるため、ディレクトリではなく
-    # config.toml だけを symlink にする
-    "herdr/config.toml" = {
-      source = mkSymlink ".config/herdr/config.toml";
-    };
-    "herdr/open-workspace.sh" = {
-      source = mkSymlink ".config/herdr/open-workspace.sh";
-    };
-    "herdr/set-priority.sh" = {
-      source = mkSymlink ".config/herdr/set-priority.sh";
-    };
     # ~/.config/yazi/plugins には home-manager が plugin を配置するため、
-    # ~/.config/yazi をディレクトリごとリンクせず、設定ファイルと自作の plugin ごとに symlink にする
+    # ~/.config/yazi をディレクトリごとリンクせず、設定ファイルごとに symlink にする
     "yazi/keymap.toml" = {
       source = mkSymlink ".config/yazi/keymap.toml";
     };
     "yazi/yazi.toml" = {
       source = mkSymlink ".config/yazi/yazi.toml";
     };
-    "yazi/plugins/send-to-agent.yazi" = {
-      source = mkSymlink ".config/yazi/plugins/send-to-agent.yazi";
-    };
     "markdownlint/config.jsonc" = {
       source = mkSymlink ".config/markdownlint/config.jsonc";
     };
     "glow/ayu-mirage.json" = {
       source = mkSymlink ".config/glow/ayu-mirage.json";
-    };
-    # 手動で付けた名前の記録 (manual-names.json) も同じディレクトリに書き込まれるため、
-    # ディレクトリではなく config.env だけを symlink にする
-    "herdr-auto-title/config.env" = {
-      source = mkSymlink ".config/herdr-auto-title/config.env";
     };
   } // herdrAppFiles;
 
