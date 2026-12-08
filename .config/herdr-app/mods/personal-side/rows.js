@@ -52,7 +52,7 @@ export const stateToken = (t, status) => ({ kind: "state", text: stateSymbol(sta
 
 export function machineToken(t, name) {
   const style = MACHINES[name];
-  return { text: name, color: style?.color ?? t.muted, bold: style?.bold };
+  return { text: name, color: style?.color ?? t.muted, bold: style?.bold, fixed: true };
 }
 
 export function modelToken(t, model) {

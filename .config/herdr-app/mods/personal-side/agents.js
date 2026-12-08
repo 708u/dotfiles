@@ -153,7 +153,7 @@ export class AgentList {
     const head = tokenLine(t, [
       stateToken(t, a.status),
       view.machines ? machineToken(t, machine ?? "Local") : null,
-      { text: a.space_name, color: a.status === "idle" && !a.focused ? t.muted : t.foreground },
+      { text: a.space_name, color: a.status === "idle" && !a.focused ? t.muted : t.foreground, fixed: true },
       claude ? { text: labels["cc.branch"] } : null,
     ]);
     const work = claude

@@ -520,7 +520,7 @@ export class SpaceList {
     // The TUI's space rows: state, name, priority, branch and ahead/behind; then the shown tab's work.
     const head = tokenLine(t, [
       stateToken(t, w.status),
-      { text: w.name, color: on ? t.foreground : t.muted },
+      { text: w.name, color: on ? t.foreground : t.muted, fixed: true },
       priority ? { text: priority, color: PRIORITY_COLORS[priority], bold: true, fixed: true } : null,
       branch ? { text: branch } : null,
       g ? gitToken(t, g.ahead, g.behind) : null,
