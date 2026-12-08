@@ -99,7 +99,6 @@ export default class Prefix extends View {
     add("x", "close pane", () => this.then("pane.close", { pane: t.pane }));
     add("z", "zoom", () => this.then("pane.zoom", { pane: t.pane }));
     add("h", "focus left", () => this.then("pane.go", { direction: "left" }));
-    add("j", "focus down", () => this.then("pane.go", { direction: "down" }));
     add("k", "focus up", () => this.then("pane.go", { direction: "up" }));
     add("l", "focus right", () => this.then("pane.go", { direction: "right" }));
     add("H", "swap left", () => this.then("pane.swap", { pane: t.pane, direction: "left" }));
@@ -131,6 +130,9 @@ export default class Prefix extends View {
       openOverlay({ mod: "worktree", kind: "dialog", width: 460, height: 280, props: { space: t.space, folder: t.cwd, action: "new" } });
     });
     for (let i = 1; i <= 9; i++) add(String(i), i === 1 ? "agent 1..9" : null, () => this.then("agent.select", { index: i }));
+    // The TUI ran in a terminal that sent these two keys as 1 after the prefix.
+    add("a", "agent 1", () => this.then("agent.select", { index: 1 }));
+    add("j", null, () => this.then("agent.select", { index: 1 }));
     add("s", "next agent", () => this.then("agent.next"));
     add("o", "notified agent", () => this.notified());
     add("g", "yazi", () => this.yazi());
