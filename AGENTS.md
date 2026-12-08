@@ -19,6 +19,9 @@ make apply UPGRADE_PACKAGES=1
 # Nix flake を更新
 make update
 
+# mod の .ts ファイルから、herdr-app が読み込む .js ファイルを生成する
+make herdr-mods
+
 # herdr-app の mod を型チェックする
 make herdr-check
 
@@ -120,7 +123,7 @@ claude.ai からの同期などツールが書き込む skill は
 
 - アプリは symlink のリンク先を監視しない。ファイルを編集した後は、`~/.config/herdr-app/` にある該当の symlink (mod のディレクトリ、layout ファイル、または `keys.json`) に対して `touch -h` を実行し、アプリに再読み込みさせる
 - アプリに同梱されている layout と mod は、アプリを起動するたびに置き換えられる。これらを変更するには、`herdr-app do layout.clone` または `herdr-app do mod.clone` で clone し、clone したものを `.config/herdr-app/` に移動した上で、元の場所に symlink を配置する。手動で作成したその symlink は、`make apply` を実行すると置き換えられる
-- mod は TypeScript で記述する。アプリは .js のみを読み込むため、`make apply` を実行すると各 .ts と同じ場所に .js が生成される。型は空白に置き換えられるため、アプリが報告する行番号と列番号は .ts と一致する。生成された .js ファイルはコミットしない。mod の編集中は `make herdr-watch` を実行する
+- mod は TypeScript で記述する。アプリは .js のみを読み込むため、`make herdr-mods` を実行すると各 .ts と同じ場所に .js が生成される。型は空白に置き換えられるため、アプリが報告する行番号と列番号は .ts と一致する。生成された .js ファイルはコミットしない。mod の編集中は `make herdr-watch` を実行する
 - `init` 内で代入するフィールドは `declare` を付けて宣言する。通常のフィールド宣言は .js にクラスフィールドとして残り、基底クラスのコンストラクタが戻った後に undefined にリセットされる
 - git は mods 配下の .js ファイルを無視するため、clone した mod をこのリポジトリに移動した後は、.js ファイルを .ts にリネームし、別の mod からコピーした `tsconfig.json` を配置する
 - mod は、Claude Code セッションの hc ターミナルのラベルを読み取って、セッションから報告された内容を表示する。`statusline.sh` は `cc.model`、`cc.effort`、`cc.ctx`、`cc.branch` を設定する。herdr-subagents プラグインは `cc.subagents`、`cc.session`、`cc.transcript` を設定する。herdr-priority スキルは `space.priority` を設定する。spawn-worktree-task スキルは、セッションが開始された元の space を `space.parent` に設定し、sidebar にはその space の子として新しい space が表示される

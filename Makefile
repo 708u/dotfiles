@@ -9,7 +9,6 @@ PRIVATE_FLAGS = $(if $(DOTFILES_PRIVATE_FLAKE),--override-input private '$(DOTFI
 apply:
 # activation 時の brew bundle で MAS アプリを更新するホストでは、Tailscale が接続中の状態のまま進まなくなることがあるため、再接続を確認する wrapper を経由する
 	./scripts/keep-tailscale-connected.sh sudo darwin-rebuild switch --flake .#$(HOST) $(PRIVATE_FLAGS)
-	$(MAKE) herdr-mods
 ifneq ($(UPGRADE_PACKAGES),)
 	./scripts/upgrade-packages.sh
 endif
@@ -20,8 +19,7 @@ bootstrap:
 update:
 	nix flake update
 
-# 初回の apply では、bun がまだ PATH に含まれていないため、nix がインストールする bun を PATH に追加する
-HERDR_BUN = cd .config/herdr-app && PATH="/etc/profiles/per-user/$$USER/bin:$$PATH" bun
+HERDR_BUN = cd .config/herdr-app && bun
 
 herdr-deps:
 	$(HERDR_BUN) install --frozen-lockfile
