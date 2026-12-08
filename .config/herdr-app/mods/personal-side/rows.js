@@ -33,6 +33,41 @@ export function spaceTerminals(s, ps, all) {
   return [...out];
 }
 
+// Keep the same title rules as the shipped Agents list.
+const clean = s => (s ?? "").replace(/^(?:\[ [!.] \] |[✋⏳]\u{FE0F}?(?=\s)|(?!(?:\p{Emoji}\u{FE0F}|[#*]\u{20E3}))[^\p{L}\p{N}\p{Ps}\p{Pi}\p{Emoji_Presentation}])+/u, "").trim();
+
+// What a tab's work is: its pane's name, else a tab someone named, else a terminal title that says
+// more than the program, a path or user@host. A tab nobody named is called by its position, which
+// says nothing about the work.
+function workTitle(tab, lead) {
+  if (lead?.name) return lead.name;
+  if (tab.named) return tab.name;
+  const live = clean(lead?.title);
+  const path = /^[~/]|^[A-Za-z]:\\/.test((lead?.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
+  const telling = live && live !== lead?.terminal && live !== lead?.program?.name && !path && !live.includes("@")
+    && live.toLowerCase() !== lead?.program?.key;
+  return telling ? live : /^\d+$/.test(tab.name ?? "") ? "" : tab.name ?? "";
+}
+
+// Space id -> the work of the tab it shows, for the second line of its row.
+// `ps`: panes(), read once by the caller.
+export function spaceTopics(sp, ps) {
+  // The pane a tab is known by: its agent, else its focused pane, else its first terminal.
+  const leads = new Map();
+  for (const pane of ps) {
+    if (!pane.terminal) continue;
+    const lead = leads.get(pane.tab);
+    if (!lead || (!lead.program?.agent && (pane.program?.agent || (!lead.focused && pane.focused)))) leads.set(pane.tab, pane);
+  }
+  const out = {};
+  for (const s of sp) {
+    const tab = (s.tabs ?? []).find(x => x.active);
+    const topic = tab ? workTitle(tab, leads.get(tab.id)) : "";
+    if (topic) out[s.id] = topic;
+  }
+  return out;
+}
+
 // The highest space.priority label among a space's terminals, or null.
 export function spacePriority(s, ps, all) {
   const labels = new Map(all.map(k => [k.address, k.labels]));

@@ -7,7 +7,7 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, machines, panes, terminals, run, openOverlay, exec, hc, shared, setShared, watchFolder, window, checking, layoutOptions } from "herdr";
-import { PRIORITY_COLORS, priorityRank, spacePriority } from "./rows.js";
+import { PRIORITY_COLORS, priorityRank, spacePriority, spaceTopics } from "./rows.js";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 // `ps`: panes(), read once by the caller (each read copies every pane).
@@ -124,6 +124,7 @@ export class SpaceList {
     this.over = null;
     this.activeAt = -1; // the active space's place among the list's children (headers and rows), -1 when not drawn
     this.prio = {}; // space id -> "P1" | "P2" | "P3"
+    this.topics = {}; // space id -> what its shown tab's work is
     this.machines = [];
     this.machinesLoaded = false;
     try {
@@ -554,11 +555,13 @@ export class SpaceList {
     const emoji = EMOJI.exec(w.name)?.[0];
     const letters = lettersOn();
     const priority = this.prio[w.id];
+    const topic = this.topics[w.id];
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
       .px(8)
-      .h(tree ? 28 : 30)
+      .when(!topic, el => el.h(tree ? 28 : 30))
+      .when(Boolean(topic), el => el.py(5).gap(1))
       .flex_none()
       .justify_center()
       .rounded(7)
@@ -608,7 +611,10 @@ export class SpaceList {
             .when(Boolean(priority), el => el.child(div().flex_none().text_size(11.5).font_bold()
               .text_color(PRIORITY_COLORS[priority]).child(priority))))
           .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1()),
-      );
+      )
+      // Under the name, where the mark and its gap end.
+      .when(Boolean(topic), el => el.child(div().pl(tree ? 44 : letters ? 27 : 24).truncate()
+        .text_size(12.5).font_bold().text_color(on ? t.foreground : t.muted).child(topic)));
   }
 
   compact({ w }, t, fill) {
@@ -659,6 +665,7 @@ export class SpaceList {
     }
     if (changed) setShared("space.colors", colors);
     this.prio = priorities(sp);
+    this.topics = spaceTopics(sp, panes());
     return this.grouped(t, collapsed, sp, ms, colors);
   }
 }
