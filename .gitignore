@@ -23,3 +23,5 @@ tmp
 # herdr-app: tool-managed files
 .config/herdr-app/mods/*/gpui-kit.d.ts
 .config/herdr-app/mods/*/jsconfig.json
+.config/herdr-app/mods/*/*.js
+.config/herdr-app/node_modules/

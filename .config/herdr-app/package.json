@@ -1,0 +1,8 @@
+{
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "ts-blank-space": "^0.10.1",
+    "typescript": "^7"
+  }
+}
