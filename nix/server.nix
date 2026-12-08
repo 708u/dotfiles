@@ -28,6 +28,8 @@
     EnvironmentVariables = {
       HERDR_PLUGIN_CONFIG_DIR = "/Users/${username}/.config/ovis";
       HERDR_PLUGIN_STATE_DIR = "/Users/${username}/.local/state/ovis";
+      # App Store から入れた Tailscale のバイナリは、TERM または TAILSCALE_BE_CLI が設定されている場合のみ CLI として動作する。launchd はどちらも設定しないため、Ovis が実行する Tailscale が CLI として応答するように TAILSCALE_BE_CLI が設定されている。
+      TAILSCALE_BE_CLI = "1";
     };
     RunAtLoad = true;
     AbandonProcessGroup = true;
