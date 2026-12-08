@@ -1,5 +1,5 @@
 {
   "name": "herdr-subagents",
-  "version": "0.2.0",
-  "description": "動いている subagent の数を herdr の agent sidebar に表示する"
+  "version": "0.3.0",
+  "description": "動いている subagent の数を herdr-app の sidebar に表示する"
 }

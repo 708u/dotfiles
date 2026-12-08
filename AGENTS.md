@@ -168,7 +168,7 @@ claude plugin marketplace add \
   .config/claude/plugins/gopls-remote
 claude plugin install gopls-remote@gopls-remote
 
-# 動いている subagent の数を herdr と herdr-app の sidebar に表示する
+# 動いている subagent の数を herdr-app の sidebar に表示する
 claude plugin marketplace add \
   ./.config/claude/plugins/herdr-subagents
 claude plugin install herdr-subagents@herdr-subagents
