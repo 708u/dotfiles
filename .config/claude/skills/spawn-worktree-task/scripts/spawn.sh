@@ -126,8 +126,15 @@ while [[ $(hc get "$agent" --json 2>/dev/null | jq -r '.state // empty') == live
 done
 summary="$summary agent=$agent"
 
+space_labels=(--label "herdr.space=$agent")
+# remote のマシンでは、HC_TERMINAL_ID はタスクが開始された元の terminal を指していないため、親の space は script がローカルマシンで実行された場合にのみ渡される。
+if [[ -z "$remote_base" && -n "${HC_TERMINAL_ID:-}" ]]; then
+  parent_space=$(hc get "$HC_TERMINAL_ID" --json 2>/dev/null | jq -r '.labels["herdr.space"] // empty' || true)
+  [[ -n "$parent_space" ]] && space_labels+=(--label "space.parent=$parent_space")
+fi
+
 if [[ -n "$pre_run" ]]; then
-  pre=$(hc run --bg --no-parent --json --cwd "$worktree" --label "herdr.space=$agent" -- /bin/zsh -lic "$pre_run" | jq -r '.address')
+  pre=$(hc run --bg --no-parent --json --cwd "$worktree" "${space_labels[@]}" -- /bin/zsh -lic "$pre_run" | jq -r '.address')
   hc wait "$pre" --timeout 600 >/dev/null 2>&1 || true
   code=$(hc get "$pre" --json | jq -r 'if .state == "finished" then (.exit_code // 1) else "timeout" end')
   if [[ "$code" != 0 ]]; then
@@ -139,7 +146,7 @@ if [[ -n "$pre_run" ]]; then
 fi
 
 # hc から起動されたプログラムには、core のログイン環境しか引き継がれない。シェルの設定ファイルが export する変数や PATH も引き継がれるように、対話型ログインシェル経由で起動する。
-terminal=$(hc run --bg --no-parent --json --name "$agent" --cwd "$worktree" --label "herdr.space=$agent" -- /bin/zsh -lic 'exec "$@"' zsh claude --permission-mode auto "$(cat "$prompt_file")" | jq -r '.address')
+terminal=$(hc run --bg --no-parent --json --name "$agent" --cwd "$worktree" "${space_labels[@]}" -- /bin/zsh -lic 'exec "$@"' zsh claude --permission-mode auto "$(cat "$prompt_file")" | jq -r '.address')
 summary="$summary terminal=$terminal"
 
 ready=""

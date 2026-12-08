@@ -210,12 +210,14 @@ hc の terminal (`HC_TERMINAL_ID` が設定されている) で実行中の sess
 
 ```bash
 hc run --bg --no-parent --name <name> --cwd <worktree> --label herdr.space=<name> \
+  --label "space.parent=$(hc get "$HC_TERMINAL_ID" --json | jq -r '.labels["herdr.space"]')" \
   -- /bin/zsh -lic 'exec "$@"' zsh claude "<prompt>"
 ```
 
 - 自身の session 内でその worktree の作業を続ける場合は、terminal を起動しない。起動すると、使われない shell だけが入った terminal が残る。subagent は main session の terminal 内で実行されるため、subagent が作成した worktree にも同じことが当てはまる
 - worktree の作成方法は問わない。`twig add` だけでなく、repository の規則で指定された script や `git worktree add` で作成した worktree にも当てはまる
 - herdr-app は `herdr.space` の label が設定されている terminal のみを表示し、同じ値が設定されている terminal を 1 つの space にまとめる。`--name` に指定した名前など、他の space で使われていない値を渡す
+- 上記のコマンドと同様に `space.parent` を渡す。値は、この session が実行されている terminal の `herdr.space` label であり、herdr-app の sidebar には、この session が実行されている space の子として新しい space が表示される
 - `--no-parent` を渡す。これがないと、起動元の terminal のプログラムが終了したときに、その terminal も終了する
 - 上のコマンドのように、対話型の login shell 経由で Claude Code を起動する。hc が起動したプログラムは、shell の設定ファイルが export する変数や PATH を受け取らない
 

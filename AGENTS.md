@@ -114,7 +114,7 @@ claude.ai からの同期などツールが書き込む skill は
 
 - アプリは symlink のリンク先を監視しない。ファイルを編集した後は、`~/.config/herdr-app/` にある該当の symlink (mod のディレクトリ、layout ファイル、または `keys.json`) に対して `touch -h` を実行し、アプリに再読み込みさせる
 - アプリに同梱されている layout と mod は、アプリを起動するたびに置き換えられる。これらを変更するには、`herdr-app do layout.clone` または `herdr-app do mod.clone` で clone し、clone したものを `.config/herdr-app/` に移動した上で、元の場所に symlink を配置する。手動で作成したその symlink は、`make apply` を実行すると置き換えられる
-- mod は、Claude Code セッションの hc ターミナルのラベルを読み取って、セッションから報告された内容を表示する。`statusline.sh` は `cc.model`、`cc.effort`、`cc.ctx`、`cc.branch` を設定する。herdr-subagents プラグインは `cc.subagents`、`cc.session`、`cc.transcript` を設定する。herdr-priority スキルは `space.priority` を設定する
+- mod は、Claude Code セッションの hc ターミナルのラベルを読み取って、セッションから報告された内容を表示する。`statusline.sh` は `cc.model`、`cc.effort`、`cc.ctx`、`cc.branch` を設定する。herdr-subagents プラグインは `cc.subagents`、`cc.session`、`cc.transcript` を設定する。herdr-priority スキルは `space.priority` を設定する。spawn-worktree-task スキルは、セッションが開始された元の space を `space.parent` に設定し、sidebar にはその space の子として新しい space が表示される
 
 ### zsh 設定の構造
 
