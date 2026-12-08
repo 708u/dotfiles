@@ -7,7 +7,7 @@ import { h_flex } from "gpui-base";
 import { run, props, closeOverlay, theme, focused, terminals, terminalRows, panes, nextCommand, checking } from "herdr";
 
 const CHUNK = 128;
-const NAMED = new Set(["escape", "enter", "left", "right", "up", "down", "pageup", "pagedown", "home", "end", "backspace", "space"]);
+const NAMED = new Set(["escape", "enter", "left", "right", "up", "down", "pageup", "pagedown", "home", "end", "space"]);
 // For keys that arrive without key_char, as the TUI maps shifted ASCII keys.
 const SHIFTED = { 1: "!", 2: "@", 3: "#", 4: "$", 5: "%", 6: "^", 7: "&", 8: "*", 9: "(", 0: ")", "-": "_", "=": "+", "[": "{", "]": "}", "\\": "|", ";": ":", "'": '"', ",": "<", ".": ">", "/": "?", "`": "~" };
 
@@ -38,8 +38,6 @@ function normalize(k) {
 
 const blank = (t) => !t || /^\s+$/u.test(t);
 const wordClass = (t, big) => (blank(t) ? 0 : big ? 1 : /^[\p{L}\p{N}_]/u.test(t) ? 1 : 2);
-const before = (a, b) => a.row < b.row || (a.row === b.row && a.col < b.col);
-const same = (a, b) => !!a && !!b && a.row === b.row && a.col === b.col;
 
 export default class CopyMode extends View {
   init(_props, cx) {
@@ -51,11 +49,6 @@ export default class CopyMode extends View {
     this.cursor = { row: 0, col: 0 };
     // null, {row, col} for a character selection, or {row, line: true} for V.
     this.anchor = null;
-    this.query = "";
-    this.direction = 1;
-    // The search prompt's text while it is open, else null.
-    this.prompt = null;
-    this.match = null;
     this.cache = new Map();
     this.total = 0;
     this.cols = 1;
@@ -227,73 +220,6 @@ export default class CopyMode extends View {
     return { row: this.cursor.row, col };
   }
 
-  // The logical line (wrapped rows joined) containing row n, with each character's cell.
-  line(n) {
-    let start = n;
-    while (start > 0 && this.row(start - 1)?.wrapped) start--;
-    let end = n;
-    while (end < this.total - 1 && this.row(end)?.wrapped) end++;
-    let text = "";
-    let lower = "";
-    const at = [];
-    for (let row = start; row <= end; row++) {
-      const cells = this.row(row)?.cells ?? [];
-      cells.forEach((c, col) => {
-        if (!c.head) return;
-        const t = c.t || " ";
-        const l = t.toLowerCase();
-        text += t;
-        lower += l;
-        for (let i = 0; i < Math.max(t.length, l.length); i++) at.push({ row, col });
-      });
-    }
-    return { start, end, text, lower, at };
-  }
-
-  // Literal, case-insensitive unless the query has an uppercase letter; wraps around.
-  search(dir) {
-    const q = this.query;
-    if (!q || this.total === 0) return null;
-    const fold = q === q.toLowerCase();
-    const from = this.cursor;
-    const matchesIn = (ln) => {
-      const hay = fold ? ln.lower : ln.text;
-      const out = [];
-      for (let i = hay.indexOf(q); i >= 0; i = hay.indexOf(q, i + 1)) {
-        const s = ln.at[i];
-        const e = ln.at[Math.min(i + q.length - 1, ln.at.length - 1)];
-        if (s && e) out.push({ start: s, end: e });
-      }
-      return out;
-    };
-    const first = this.line(from.row);
-    let ln = first;
-    let seen = 0;
-    for (;;) {
-      const ms = matchesIn(ln);
-      const wrapped = seen > 0 && ln.start === first.start;
-      const pick = dir > 0
-        ? ms.find((m) => (ln.start === first.start && !wrapped ? before(from, m.start) : true))
-        : [...ms].reverse().find((m) => (ln.start === first.start && !wrapped ? before(m.start, from) : true));
-      if (pick) return pick;
-      if (wrapped) return null;
-      seen += ln.end - ln.start + 1;
-      let next = dir > 0 ? ln.end + 1 : ln.start - 1;
-      if (next >= this.total) next = 0;
-      if (next < 0) next = this.total - 1;
-      ln = this.line(next);
-      if (seen > this.total + 1 && ln.start !== first.start) return null;
-    }
-  }
-
-  find(dir) {
-    const m = this.search(dir);
-    if (m) {
-      this.match = m;
-      this.cursor = { ...m.start };
-    }
-  }
-
   page(dir, half) {
     const h = this.viewRows();
     const n = h <= 2 ? 1 : half ? Math.floor(h / 2) : h - 2;
@@ -301,14 +227,12 @@ export default class CopyMode extends View {
     run("terminal.scroll", { terminal: this.term, lines: dir * n });
   }
 
-  // Shows the cursor as the selection's moving end; without v or V it is a one-cell selection,
-  // or the current search match when the cursor is on it.
+  // Shows the cursor as the selection's moving end; without v or V it is a one-cell selection.
   paint() {
     const t = this.term;
     const c = this.cursor;
     if (this.anchor?.line) run("terminal.select", { terminal: t, at: { row: this.anchor.row, col: 0 }, to: c, mode: "line" });
     else if (this.anchor) run("terminal.select", { terminal: t, at: this.anchor, to: c });
-    else if (this.match && same(this.match.start, c)) run("terminal.select", { terminal: t, at: this.match.end, to: c });
     else run("terminal.select", { terminal: t, at: c, to: c });
   }
 
@@ -318,7 +242,6 @@ export default class CopyMode extends View {
       this.queue.push(k);
       return true;
     }
-    if (this.prompt !== null) return this.typePrompt(k);
     this.refresh();
     const c = this.cursor;
     const moveTo = (p) => {
@@ -326,10 +249,8 @@ export default class CopyMode extends View {
     };
     switch (k) {
       case "escape":
-        if (this.anchor || this.query || this.match) {
+        if (this.anchor) {
           this.anchor = null;
-          this.query = "";
-          this.match = null;
           break;
         }
         this.exit(false);
@@ -419,42 +340,10 @@ export default class CopyMode extends View {
       case "}":
         moveTo(this.paragraph(1));
         break;
-      case "/":
-        this.direction = 1;
-        this.prompt = "";
-        return true;
-      case "?":
-        this.direction = -1;
-        this.prompt = "";
-        return true;
-      case "n":
-        this.find(this.direction);
-        break;
-      case "N":
-        this.find(-this.direction);
-        break;
       default:
         return false;
     }
     this.paint();
-    return true;
-  }
-
-  typePrompt(k) {
-    if (k === "escape") this.prompt = null;
-    else if (k === "enter") {
-      const q = this.prompt;
-      this.prompt = null;
-      if (q) {
-        this.query = q;
-        this.refresh();
-        this.find(this.direction);
-        this.paint();
-      }
-    } else if (k === "backspace") this.prompt = [...this.prompt].slice(0, -1).join("");
-    else if (k === "space") this.prompt += " ";
-    else if ([...k].length === 1) this.prompt += k;
-    else return false;
     return true;
   }
 
@@ -463,8 +352,7 @@ export default class CopyMode extends View {
     this.done = true;
     const t = this.term;
     if (t) {
-      if (copy && (this.anchor || this.match)) {
-        if (!this.anchor) run("terminal.select", { terminal: t, at: this.match.start, to: this.match.end });
+      if (copy && this.anchor) {
         run("terminal.copy");
       }
       run("terminal.clear_selection", { terminal: t });
@@ -479,9 +367,6 @@ export default class CopyMode extends View {
   render(cx) {
     const t = theme();
     const mode = this.anchor?.line ? "V-LINE" : this.anchor ? "VISUAL" : "";
-    const info = this.prompt !== null
-      ? (this.direction > 0 ? "/" : "?") + this.prompt + "▏"
-      : this.query ? (this.direction > 0 ? "/" : "?") + this.query : "";
     const pos = this.total ? (this.cursor.row + 1) + "/" + this.total + ":" + (this.cursor.col + 1) : "";
     return h_flex()
       .id("copy-mode")
@@ -501,7 +386,7 @@ export default class CopyMode extends View {
       .text_size(12)
       .child(div().px(6).rounded(4).bg(t.accent).text_color(t.accent_foreground).font_semibold().child("COPY"))
       .when(mode !== "", (el) => el.child(div().text_color(t.foreground).font_semibold().child(mode)))
-      .child(div().flex_1().min_w(0).truncate().text_color(this.prompt !== null ? t.foreground : t.muted).child(info))
+      .child(div().flex_1())
       .child(div().text_color(t.dim).child(pos));
   }
 }
