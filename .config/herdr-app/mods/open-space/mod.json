@@ -1,0 +1,9 @@
+{
+  "place": "none",
+  "title": "Open space",
+  "overlay": {
+    "kind": "dialog",
+    "width": 0.8,
+    "height": 0.6
+  }
+}
