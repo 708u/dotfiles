@@ -177,7 +177,7 @@ export default class SheetSide extends View {
       case "usage":
         if (!this.usage) return div().size_full();
         if (!this.usage.running() && window()?.visible) this.usage.start(cx);
-        return this.usage.render(t, narrow, this.heading(t, "Subscription usage"));
+        return this.usage.render(t, narrow);
       case "status":
         if (!this.machine) return div().size_full();
         if (!this.machine.running() && window()?.visible) this.machine.start(cx);

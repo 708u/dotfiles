@@ -1,5 +1,5 @@
 import { div, image, svg } from "gpui-kit";
-import { h_flex, v_flex } from "gpui-base";
+import { Popup, h_flex, v_flex } from "gpui-base";
 import { checking, exec, home, readTextFile, run, settings, window } from "herdr";
 
 // Each Claude Code account is a CLAUDE_CONFIG_DIR under HOME; null is the default one.
@@ -9,11 +9,13 @@ const ACCOUNTS = [
 ];
 // NOTE: same columns, in the same order, as statusline.sh writes to the cache.
 const LIMITS = [
-  { key: "5h", label: "Session" },
-  { key: "7d", label: "Weekly" },
-  { key: "Fable", label: "Weekly · Fable" },
+  { key: "5h", label: "Session", short: "5h" },
+  { key: "7d", label: "Weekly", short: "1w" },
+  { key: "Fable", label: "Weekly · Fable", short: "Fable" },
 ];
 const BLOCK = "sidebar-usage";
+// Long enough that a pointer passing over the lines doesn't open the card.
+const HOVER_DELAY = 400;
 const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 // Same thresholds as the Claude Code statusline; below the first the bar stays neutral.
@@ -74,6 +76,8 @@ export class UsageList {
   constructor(cx) {
     this.accounts = ACCOUNTS.map(account => ({ ...account, limits: parse(null), failed: false, profile: null }));
     this.refreshing = false;
+    this.forcing = false;
+    this.shown = false;
     this.start(cx);
   }
 
@@ -97,6 +101,7 @@ export class UsageList {
   load(cx, force) {
     if (this.refreshing) return;
     this.refreshing = true;
+    this.forcing = force;
     cx.notify();
     cx.spawn(async (cx) => {
       try {
@@ -115,6 +120,7 @@ export class UsageList {
         await read();
       } finally {
         this.refreshing = false;
+        this.forcing = false;
         cx.notify();
       }
     });
@@ -130,6 +136,69 @@ export class UsageList {
     if (checking() || Math.abs(px - (this.height ?? 0)) < 1) return;
     this.height = px;
     run("layout.resize", { id: BLOCK, px });
+  }
+
+  // One state opens the card and turns the lines into a refresh button, so both change together.
+  hover(hovered, cx) {
+    this.opening?.cancel();
+    this.opening = null;
+    if (hovered) {
+      this.opening = cx.timer.after(HOVER_DELAY, (cx) => {
+        this.opening = null;
+        this.shown = true;
+        cx.notify();
+      });
+      return;
+    }
+    this.shown = false;
+    cx.notify();
+  }
+
+  // The same colours as statusline: neutral until the first threshold.
+  column(t, limit, w) {
+    const { short, pct } = limit;
+    return v_flex().w(w).flex_none().gap(3)
+      .child(h_flex().gap(4).items_center().justify_end()
+        .child(div().text_color(t.dim).child(short))
+        .child(div().w(30).text_right().font_medium().text_color(pct === null ? t.dim : pct < 50 ? t.foreground : rateColor(pct))
+          .child(pct === null ? "-" : `${pct}%`)))
+      .child(div().w_full().h(2).rounded(1).bg(t.hover)
+        .when(pct !== null, el => el.child(div().h_full().rounded(1).bg(pct < 50 ? t.muted : rateColor(pct)).w(`${Math.min(pct, 100)}%`))));
+  }
+
+  // A line an account, with the limits in fixed columns so the two lines align. Resting on it shows the
+  // card with the same values, so the lines can give way to what a click does: refresh now.
+  summary(t) {
+    const widths = [48, 48, 64];
+    const busy = this.forcing;
+    const cover = this.shown || busy;
+    const label = h_flex().absolute().inset_0().items_center().justify_center().gap(6).text_size(12).font_medium()
+      .text_color(t.foreground)
+      .child(busy ? div().text_size(13).text_color(t.dim).frames(SPINNER, 80) : svg("mods/personal-side/refresh.svg").size(13))
+      .child(busy ? "Refreshing" : "Refresh");
+    // While the card is open the lines are its bottom part: one outline, square where they meet.
+    const rows = v_flex().id("sheet-usage-summary").relative().w_full().min_w(0).px(8).py(5).gap(6)
+        .border_1().border_color(this.shown ? t.border : "#00000000")
+        .map(el => this.shown ? el.rounded_b(10) : el.rounded(7))
+        .whitespace_nowrap().cursor_pointer().when(cover, el => el.bg(t.hover))
+        .on_size_change(({ width }) => { this.width = Math.round(width / settings().zoom); })
+        .on_hover((hovered, cx) => this.hover(hovered, cx))
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => this.load(cx, true))
+        .children(this.accounts.map((account, i) => h_flex().gap(6).items_center()
+          .child(div().flex_1().min_w(0).truncate().text_color(account.failed ? t.blocked : t.muted)
+            .child(account.profile?.email?.replace(/@.*/, "") ?? account.label))
+          .children(account.limits.map((limit, j) => this.column(t, limit, widths[j])))
+          .when(cover, el => el.opacity(0.15))))
+        .when(cover, el => el.child(label));
+    return div().w_full().px(8).py(4).border_t(1).border_color(t.border).text_size(12)
+      .on_size_change(({ height }) => this.fit(height))
+      .child(Popup.new("usage-card", rows).anchor("bottom_left").when(this.shown, el => el.content(this.card(t))));
+  }
+
+  // Everything the two lines leave out: plan, email and when each limit resets.
+  card(t) {
+    return v_flex().w(this.width ?? 276).px(14).py(2).rounded_t(10).border_t(1).border_x(1).border_color(t.border).bg(t.popover).text_size(12.5)
+      .children(this.accounts.map((account, i) => this.account(t, account, i)));
   }
 
   limitRow(t, id, limit) {
@@ -160,6 +229,7 @@ export class UsageList {
       .children(account.limits.map((limit, j) => this.limitRow(t, `usage-${i}-${j}`, limit)));
   }
 
+
   // A rail has room for one number an account: the limit closest to running out.
   narrow(t) {
     return v_flex().w_full().items_center().gap(4).py(8).border_t(1).border_color(t.border).text_size(11.5)
@@ -173,17 +243,7 @@ export class UsageList {
       }));
   }
 
-  render(t, narrow, heading) {
-    if (narrow) return this.narrow(t);
-    const reload = this.refreshing
-      ? div().size(26).flex_none().flex().items_center().justify_center().text_size(13).text_color(t.dim).frames(SPINNER, 80)
-      : h_flex().id("sheet-usage-refresh").size(26).flex_none().items_center().justify_center().rounded(7)
-        .text_color(t.dim).hover(s => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().tooltip("Refresh usage")
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => this.load(cx, true))
-        .child(svg("mods/personal-side/refresh.svg").size(14));
-    return v_flex().w_full().px(16).pb(2).border_t(1).border_color(t.border).text_size(12.5)
-      .on_size_change(({ height }) => this.fit(height))
-      .child(heading.mx(-8).child(reload))
-      .children(this.accounts.map((account, i) => this.account(t, account, i)));
+  render(t, narrow) {
+    return narrow ? this.narrow(t) : this.summary(t);
   }
 }
