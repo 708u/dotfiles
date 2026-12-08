@@ -29,7 +29,7 @@
     "cmd-shift-n": "space.new",
     "cmd-shift-y": "personal-tabs.yazi",
     "cmd-shift-z": "personal-tabs.zoetrope",
-    "cmd-p": "mod.open:picker",
+    "cmd-p": "mod.open:personal-picker",
     "cmd-shift-p": "app.palette",
     "cmd-,": "app.settings",
     "cmd-d": "pane.split:right",

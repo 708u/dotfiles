@@ -1,0 +1,12 @@
+{
+  "place": "none",
+  "title": "Picker",
+  "overlay": {
+    "kind": "dialog",
+    "width": 820
+  },
+  "cloned_from": {
+    "name": "picker",
+    "version": "0.1.20"
+  }
+}
