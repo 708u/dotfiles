@@ -15,6 +15,29 @@ alias -g L='| less'
 alias -g G='| grep'
 alias grep='grep --color=auto'
 
+# claude
+# claude-account で選択したアカウントを、c2 のようにアカウントを明示的に指定していない claude の起動に適用する。
+claude() {
+  local f=$HOME/.local/state/claude-account
+  if [[ -z $CLAUDE_SECURESTORAGE_CONFIG_DIR && -s $f ]]; then
+    CLAUDE_SECURESTORAGE_CONFIG_DIR=$HOME/$(<$f) command claude "$@"
+  else
+    command claude "$@"
+  fi
+}
+
+# 引数を指定しない場合、現在のアカウントを表示する。
+claude-account() {
+  local f=$HOME/.local/state/claude-account
+  case $1 in
+    2) mkdir -p ${f:h} && print .claude-account2 >| $f ;;
+    1) command rm -f $f ;;
+    '') ;;
+    *) print -u2 'usage: claude-account [1|2]'; return 1 ;;
+  esac
+  if [[ -s $f ]]; then print "account: $(<$f)"; else print 'account: default'; fi
+}
+
 # twig
 cdw() {
   local _target=$(twig list -q | fzf)

@@ -32,6 +32,10 @@ interface SpaceNewResult {
   error?: string;
 }
 
+// NOTE: reads the same file as claude-account in zsh/alias.zsh, on the machine the space runs on.
+const CLAUDE_SCRIPT = 'f="$HOME/.local/state/claude-account"; ' +
+  '[ -s "$f" ] && export CLAUDE_SECURESTORAGE_CONFIG_DIR="$HOME/$(cat "$f")"; exec claude';
+
 const PRIORITIES = ["P1", "P2", "P3"];
 // NOTE: keep in step with the priority colors the sidebar draws.
 const PRIORITY_COLORS: Record<string, Color> = { P1: "#e06c75", P2: "#e5c07b", P3: "#98c379" };
@@ -195,7 +199,7 @@ export default class OpenSpace extends View {
     try {
       // focus false keeps this overlay open until the label is set; the space is shown after.
       // Without --argv, space.new starts the machine's default shell.
-      const argv = this.agent ? ["--argv", JSON.stringify(["claude"])] : [];
+      const argv = this.agent ? ["--argv", JSON.stringify(["sh", "-c", CLAUDE_SCRIPT])] : [];
       const r = await exec("herdr-app", ["do", "space.new", "--name", basename(dir), "--folder", dir,
         ...argv, "--machine", machine ?? "", "--focus", "false"]);
       let made: SpaceNewResult = {};
