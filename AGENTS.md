@@ -25,6 +25,9 @@ make herdr-mods
 # herdr-app の mod のテストを bun test で実行する
 make herdr-test
 
+# herdr-app の mod を oxlint で lint する
+make herdr-lint
+
 # ビルドのみ（適用しない）
 darwin-rebuild build --flake .
 ```

@@ -1,4 +1,4 @@
-.PHONY: apply bootstrap update herdr-deps herdr-mods herdr-check herdr-test herdr-watch
+.PHONY: apply bootstrap update herdr-deps herdr-mods herdr-check herdr-lint herdr-test herdr-watch
 
 HOST ?= $(shell scutil --get LocalHostName)
 # DOTFILES_PRIVATE_FLAKE が設定されている場合、private input はその flake に置き換えられる
@@ -30,6 +30,9 @@ herdr-mods: herdr-deps
 
 herdr-check: herdr-deps
 	$(HERDR_BUN) mods.ts check
+
+herdr-lint: herdr-deps
+	$(HERDR_BUN) x oxlint --deny-warnings
 
 herdr-test: herdr-deps
 	$(HERDR_BUN) test

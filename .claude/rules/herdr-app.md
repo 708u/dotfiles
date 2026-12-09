@@ -20,6 +20,9 @@ make herdr-check
 # herdr-app の mod のテストを bun test で実行する
 make herdr-test
 
+# herdr-app の mod を oxlint で lint する
+make herdr-lint
+
 # mod のファイルが保存されるたびに再ビルドする
 make herdr-watch
 
