@@ -15,7 +15,7 @@ export const repoName = (common: string) => {
 // says it (a worktree is named after its branch), and master/main go: nearly every space is on one.
 // `tree`: the space sits under one in the same repo, so the repo goes too.
 export function gitWhere(g: GitInfo, tree: number | boolean, name: string): string {
-  const raw = g.branch ?? "detached";
+  const raw = g.branch;
   const fullName = name.toLowerCase();
   const emoji = EMOJI.exec(name)?.[0];
   const label = emoji ? name.slice(emoji.length).trim().toLowerCase() : fullName;
