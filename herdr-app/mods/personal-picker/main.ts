@@ -1,6 +1,7 @@
-// Go to a tab. Drops from the Terminals layout's space chip (popup, at: "top"). Spaces with
-// something that needs you come first, quiet spaces (no agent running)
-// fold into "earlier". Type to filter, ↑/↓ and Enter to go, ctrl+d to close
+// Go to a tab. Drops from the Terminals layout's space chip (popup, at: "top"). One line per
+// tab, its space beside it. Spaces with something that needs you come first, quiet spaces
+// (no agent running) fold into "earlier". Type words to filter (each must appear in the
+// space, tab or agent name), ↑/↓ and Enter to go, ctrl+d to close
 // a tab, Esc to leave. Last rows: new work (a tab here, a space on this
 // computer or on each connected machine).
 
@@ -28,7 +29,6 @@ interface TabRow {
 }
 
 type Row =
-  | { kind: "head"; w: SpaceInfo }
   | ({ kind: "ctx" } & TabRow)
   | { kind: "earlier"; count: number }
   | { kind: "new" }
@@ -100,10 +100,10 @@ export default class Picker extends View {
     this.input = InputState.new({ placeholder: "Go to a tab, space or agent…" });
     this.input.on("change", (_e, cx) => {
       this.filter = this.input.value();
-      this.at = this.filter ? Math.max(0, this.rows().filter(r => r.kind !== "head").findIndex(r => r.kind === "ctx")) : 0;
+      this.at = this.filter ? Math.max(0, this.rows().findIndex(r => r.kind === "ctx")) : 0;
       cx.notify();
     });
-    this.input.on("submit", (_e, cx) => this.go(this.rows().filter(r => r.kind !== "head")[this.at], cx));
+    this.input.on("submit", (_e, cx) => this.go(this.rows()[this.at], cx));
     this.input.focus();
     cx.timer.after(600, () => this.input.focus());
     this.at = null;
@@ -125,7 +125,7 @@ export default class Picker extends View {
   }
 
   rows(filter = this.filter, showEarlier = this.showEarlier): Row[] {
-    const f = filter.toLowerCase();
+    const terms = filter.toLowerCase().split(/\s+/).filter(Boolean);
     const all = agents();
     const allPanes = panes();
     const live = terminals().filter((x) => x.state === "live");
@@ -145,7 +145,10 @@ export default class Picker extends View {
           const terminalName = live.find((x) => x.address === address)?.name ?? undefined;
           return { w, ctx, mine, label: label(ctx, lead, terminalName), team: teamOf(mine.map((a) => a.address)) };
         })
-        .filter((c) => !f || [w.name, c.label, ...c.mine.map((a) => a.program?.name ?? "")].join(" ").toLowerCase().includes(f));
+        .filter((c) => {
+          const text = [w.name, c.label, ...c.mine.map((a) => a.program?.name ?? "")].join(" ").toLowerCase();
+          return terms.every((term) => text.includes(term));
+        });
       return { w, ctxs };
     });
     const busy = groups.filter((p) => p.w.status && p.ctxs.length);
@@ -153,13 +156,12 @@ export default class Picker extends View {
     busy.sort((a, b) => ((b.w.status === "blocked") as unknown as number) - ((a.w.status === "blocked") as unknown as number));
     const out: Row[] = [];
     const add = (p: { w: SpaceInfo; ctxs: TabRow[] }) => {
-      out.push({ kind: "head", w: p.w });
       for (const c of p.ctxs) out.push({ kind: "ctx", ...c });
     };
     busy.forEach(add);
     if (quiet.length) {
       out.push({ kind: "earlier", count: quiet.length });
-      if (showEarlier || f) quiet.forEach(add);
+      if (showEarlier || terms.length) quiet.forEach(add);
     }
     out.push({ kind: "new" });
     out.push({ kind: "space", machine: null });
@@ -170,7 +172,7 @@ export default class Picker extends View {
   go(r: Row, cx?: Context) {
     if (!r) return;
     if (r.kind === "earlier") {
-      this.at = this.rows().filter(r => r.kind !== "head").findIndex(r => r.kind === "earlier");
+      this.at = this.rows().findIndex(r => r.kind === "earlier");
       this.showEarlier = !this.showEarlier;
       this.input.focus();
       cx.notify();
@@ -190,15 +192,15 @@ export default class Picker extends View {
   render() {
     const t = theme() as Theme;
     const rows = this.rows();
-    const pickable = rows.filter((r) => r.kind !== "head");
+    const pickable = rows;
     // Opens on where you are.
     if (this.at === null) this.at = Math.max(0, pickable.findIndex((r) => r.kind === "ctx" && r.w.active && r.ctx.active));
     this.at = Math.min(this.at, pickable.length - 1);
     const sel = pickable[this.at];
-    // One continuous strip: each row (and the group title before it) at a fixed
-    // y. Scrolling moves the strip only as far as it takes to keep the selected
-    // row in view, so the arrows can't run the selection off the list.
-    const H = { head: 31, earlier: 35, new: 36, ctx: 32, space: 32 };
+    // One continuous strip: each row at a fixed y. Scrolling moves the strip only as far
+    // as it takes to keep the selected row in view, so the arrows can't run the selection
+    // off the list.
+    const H = { earlier: 35, new: 32, ctx: 28, space: 28 };
     const tops: number[] = [];
     let y = 0;
     rows.forEach((r) => { tops.push(y); y += H[r.kind] ?? 32; });
@@ -222,19 +224,6 @@ export default class Picker extends View {
     const visible = (i: number) => tops[i] + (H[rows[i].kind] ?? 32) > this.scroll && tops[i] < this.scroll + height;
 
     const row = (r: Row): Element => {
-      if (r.kind === "head") {
-        return h_flex()
-          .px(10)
-          .pt(10)
-          .pb(3)
-          .gap(8)
-          .items_center()
-          .text_size(11)
-          .font_semibold()
-          .text_color(t.dim)
-          .child(h_flex().size(18).rounded(5).bg(spaceColor(t, r.w)).items_center().justify_center().text_size(10.5).font_bold().text_color("#ffffff").child(spaceAvatar(r.w.name)))
-          .child(r.w.name);
-      }
       if (r.kind === "earlier") {
         return h_flex()
           .id("pk-earlier")
@@ -259,7 +248,7 @@ export default class Picker extends View {
           .mx(4)
           .when(r.kind === "new", (el) => el.mt(4))
           .px(10)
-          .h(32)
+          .h(28)
           .items_center()
           .rounded(7)
           .gap(8)
@@ -277,7 +266,7 @@ export default class Picker extends View {
         .id(`pk-${r.ctx.id}`)
         .mx(4)
         .px(10)
-.h(32)
+        .h(28)
         .rounded(7)
         .gap(10)
         .items_center()
@@ -286,6 +275,11 @@ export default class Picker extends View {
         .hover((s) => s.bg(t.hover))
         .on_click(() => this.go(r))
         .child(this.glyph(t, r.ctx.status))
+        .child(
+          h_flex().w(180).flex_none().gap(6).items_center()
+            .child(h_flex().size(16).flex_none().rounded(4).bg(spaceColor(t, r.w)).items_center().justify_center().text_size(9.5).font_bold().text_color("#ffffff").child(spaceAvatar(r.w.name)))
+            .child(div().flex_1().truncate().text_size(12).text_color(t.dim).child(r.w.name)),
+        )
         .child(div().flex_1().truncate().text_color(t.foreground).when(here, (d) => d.font_semibold()).child(r.label))
         .when(r.ctx.status === "blocked", (el) => el.child(div().text_size(11).text_color(t.blocked).child("needs you")))
         .when(r.ctx.status === "done", (el) => el.child(div().text_size(11).text_color(t.done).child("finished")))
