@@ -11,6 +11,7 @@ import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, spaces, terminals, panes, run, hc, theme, settings, props, closeOverlay, openOverlay, shared, setShared } from "herdr";
 import type { AgentInfo, PaneInfo, SpaceInfo, Status, TabInfo } from "herdr";
 import type { Props } from "gpui-shell";
+import { filterTerms, matchesTerms } from "./filter.js";
 
 type Theme = Record<string, Color>;
 
@@ -126,7 +127,7 @@ export default class Picker extends View {
   }
 
   rows(filter = this.filter, showEarlier = this.showEarlier): Row[] {
-    const terms = filter.toLowerCase().split(/\s+/).filter(Boolean);
+    const terms = filterTerms(filter);
     const all = agents();
     const allPanes = panes();
     const live = terminals().filter((x) => x.state === "live");
@@ -157,10 +158,7 @@ export default class Picker extends View {
           const terminalName = live.find((x) => x.address === address)?.name ?? undefined;
           return { w, ctx, mine, label: label(ctx, lead, terminalName), team: teamOf(mine.map((a) => a.address)), depth: 0 };
         })
-        .filter((c) => {
-          const text = [...names, c.label, ...c.mine.map((a) => a.program?.name ?? "")].join(" ").toLowerCase();
-          return terms.every((term) => text.includes(term));
-        });
+        .filter((c) => matchesTerms(terms, [...names, c.label, ...c.mine.map((a) => a.program?.name ?? "")]));
       return [w.id, ctxs] as const;
     }));
     // A space and the spaces under it (as the sidebar nests them) stay together, children right
