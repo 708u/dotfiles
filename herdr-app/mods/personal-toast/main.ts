@@ -10,6 +10,8 @@ import { props, closeOverlay, run, theme, window, exec, checking } from "herdr";
 import type { AsyncContext, Color, Context, Element } from "gpui-kit";
 import type { Props } from "gpui-shell";
 import type { notify } from "herdr";
+import { loginMachine } from "./login.js";
+import { notifierArgs } from "./notifier.js";
 
 type ToastProps = Parameters<typeof notify>[0] & {
   overlay?: string;
@@ -18,7 +20,6 @@ type ToastProps = Parameters<typeof notify>[0] & {
 
 // NOTE: CFBundleIdentifier in Herdr.app's Info.plist.
 const BUNDLE_ID = "dev.herdr.app";
-const quote = (s: unknown) => `'${String(s).replace(/'/g, "'\\''")}'`;
 
 // The click handler runs from launchd's minimal PATH, so it needs herdr-app's full path.
 let herdrApp: string = null;
@@ -28,15 +29,8 @@ async function herdrAppPath() {
 }
 
 async function systemNotify(p: ToastProps) {
-  const title = p.body ? p.title ?? "Herdr" : "Herdr";
-  // terminal-notifier reads a message starting with "[" as something else unless escaped.
-  const message = String(p.body || p.title || "").replace(/^\[/, "\\[");
-  const args = ["-title", title, "-message", message, "-activate", BUNDLE_ID];
-  if (p.action?.name) {
-    const json = p.action.args && Object.keys(p.action.args).length ? ` ${quote(JSON.stringify(p.action.args))}` : "";
-    args.push("-execute", `${quote(await herdrAppPath())} do ${quote(p.action.name)}${json} >/dev/null 2>&1`);
-  }
-  const r = await exec("terminal-notifier", args, { timeout: 10000 });
+  const app = p.action?.name ? await herdrAppPath() : null;
+  const r = await exec("terminal-notifier", notifierArgs(p, BUNDLE_ID, app), { timeout: 10000 });
   if (r.code !== 0) throw new Error(r.stderr || r.stdout || `terminal-notifier exited ${r.code}`);
 }
 
@@ -63,8 +57,8 @@ export default class Toast extends View {
   render(cx: Context) {
     const t = theme() as Record<string, Color>;
     const p: ToastProps = props() ?? {};
-    const login = /^([a-z0-9][a-z0-9_.-]{0,31}) needs login; run hc machine login \1$/.exec(p.body ?? "");
-    const command = login ? `hc machine login ${login[1]}` : null;
+    const machine = loginMachine(p.body);
+    const command = machine ? `hc machine login ${machine}` : null;
     const text = (value: string | Element) => p.fitHeight
       ? div().child(value)
       : div().truncate().child(typeof value === "string" ? value.split("\n", 1)[0] : value);
@@ -87,9 +81,9 @@ export default class Toast extends View {
         v_flex()
           .flex_1()
           .overflow_hidden()
-          .child(text(login ? `${login[1]} needs a login: run` : p.title ?? "").font_semibold().text_size(13).text_color(t.foreground))
-          .when(!login && Boolean(p.body), (el) => el.child(text(p.body).text_size(12).text_color(t.muted)))
-          .when(Boolean(login), (el) => el.child(h_flex().gap(8).items_center()
+          .child(text(machine ? `${machine} needs a login: run` : p.title ?? "").font_semibold().text_size(13).text_color(t.foreground))
+          .when(!machine && Boolean(p.body), (el) => el.child(text(p.body).text_size(12).text_color(t.muted)))
+          .when(Boolean(machine), (el) => el.child(h_flex().gap(8).items_center()
             .child(div().flex_1().min_w(0).truncate().tooltip(command).text_size(12).text_color(t.muted).child(command))
             .child(div().id("toast-login-copy").flex_none().px(6).py(3).rounded(4).bg(t.raised)
               .text_size(12).text_color(t.foreground).cursor_pointer().hover(s => s.bg(t.hover))
