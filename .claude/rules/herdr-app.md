@@ -1,6 +1,11 @@
+---
+paths:
+  - ".config/herdr-app/**"
+---
+
 # herdr-app
 
-このディレクトリには、herdr-app の個人用 layout、`keys.json`、各 mod が置かれている。アプリ自身も `~/.config/herdr-app/` にファイルを書き込むため、`symlinks.nix` は layout、`keys.json`、各 mod をそのディレクトリへ 1 つずつリンクする。
+`.config/herdr-app/` には、herdr-app の個人用 layout、`keys.json`、各 mod が置かれている。アプリ自身も `~/.config/herdr-app/` にファイルを書き込むため、`symlinks.nix` は layout、`keys.json`、各 mod をそのディレクトリへ 1 つずつリンクする。
 
 ## コマンド
 
@@ -30,5 +35,5 @@ herdr-app check .config/herdr-app/mods/<mod>
 
 - **リロード**: アプリは symlink のリンク先を監視しない。`make herdr-mods` と `make herdr-watch` は、.js を書き換えた後に mod の symlink を touch する。layout、`keys.json`、`mod.json`、アイコンなど他のファイルを編集した後は、アプリが再読み込みするように `~/.config/herdr-app/` 内の対応する symlink に対して `touch -h` を実行する
 - **worktree**: `~/.config/herdr-app/` 内の symlink は main の作業ツリーを指しているため、worktree で編集した mod はアプリで実行されない。worktree 内では `make herdr-check` と `herdr-app check` で確認する
-- **アプリに同梱されている layout と mod**: アプリは起動のたびにこれらを置き換える。変更するには、`herdr-app do layout.clone` または `herdr-app do mod.clone` で clone し、clone したものをこのディレクトリへ移動して、元の場所に symlink を配置する。`make apply` はその手動で作成した symlink を置き換える。git は `mods/` 配下の .js ファイルを無視するため、clone した mod の .js ファイルを .ts にリネームし、他の mod からコピーした `tsconfig.json` を配置する
+- **アプリに同梱されている layout と mod**: アプリは起動のたびにこれらを置き換える。変更するには、`herdr-app do layout.clone` または `herdr-app do mod.clone` で clone し、clone したものを `.config/herdr-app/` へ移動して、元の場所に symlink を配置する。`make apply` はその手動で作成した symlink を置き換える。git は `mods/` 配下の .js ファイルを無視するため、clone した mod の .js ファイルを .ts にリネームし、他の mod からコピーした `tsconfig.json` を配置する
 - **ラベル**: mod は Claude Code セッションの hc ターミナルのラベルを読み取り、セッションが報告する内容を表示する。`statusline.sh` は `cc.model`、`cc.effort`、`cc.ctx`、`cc.branch` を設定する。herdr-subagents プラグインは `cc.subagents`、`cc.session`、`cc.transcript` を設定する。herdr-priority スキルは `space.priority` を設定する。spawn-worktree-task スキルは、セッションが開始された space を `space.parent` に設定し、sidebar はその space の子として新しい space を表示する

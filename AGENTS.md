@@ -112,7 +112,7 @@ claude.ai からの同期などツールが書き込む skill は
 
 `.config/herdr-app/` には、herdr-app の個人用 layout、`keys.json`、mod がある。アプリ自体も `~/.config/herdr-app/` にファイルを書き込むため、`symlinks.nix` でそれぞれをそのディレクトリにリンクしている。
 
-mod の書き方と layout の編集方法は `.config/herdr-app/AGENTS.md` に記載されている。
+mod の書き方と layout の編集方法は `.claude/rules/herdr-app.md` に記載されている。
 
 ### zsh 設定の構造
 
