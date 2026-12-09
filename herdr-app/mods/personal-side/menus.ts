@@ -3,62 +3,20 @@ import type { Context, FocusHandle } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { closeOverlay, exec, keys, machines, openOverlay, panes, props, run, setShared, shared, spaces, terminals, window } from "herdr";
 import type { SpaceInfo } from "herdr";
-import { coreMachines, DEFAULT_COLOR, PALETTE, markFill, place } from "./spaces.js";
+import { coreMachines, markFill } from "./spaces.js";
 import type { CoreMachine } from "./spaces.js";
-import { PRIORITIES, PRIORITY_COLORS, setSpacePriority, spacePriority } from "./rows.js";
-import type { CoreTerminal, Priority, Theme } from "./rows.js";
+import { DEFAULT_COLOR, PALETTE } from "./marks.js";
+import { place } from "./tree.js";
+import { setSpacePriority } from "./rows.js";
+import type { CoreTerminal, Theme } from "./rows.js";
+import { PRIORITIES, PRIORITY_COLORS, spacePriority } from "./labels.js";
+import type { Priority } from "./labels.js";
+import { formatShortcut } from "./shortcut.js";
 
 export interface SideProps { menu?: string; space?: string; part?: string }
 interface MenuItem { label: string; icon: string; hint?: string; checked?: boolean; separated?: boolean; action: () => void }
 
 const PRIORITY_CHOICES: (Priority | null)[] = [...PRIORITIES, null];
-
-export function formatShortcut(keys: string, mac: boolean): string {
-  const labels: Record<string, string> = mac
-    ? { control: "⌃", alt: "⌥", shift: "⇧", platform: "⌘", function: "Fn" }
-    : { control: "Ctrl", alt: "Alt", shift: "⇧", platform: "Super", function: "Fn" };
-  const modifier = new Map([
-    ["ctrl", "control"], ["alt", "alt"], ["shift", "shift"], ["fn", "function"],
-    ["cmd", "platform"], ["super", "platform"], ["win", "platform"],
-    ["secondary", mac ? "platform" : "control"],
-  ]);
-  const keyLabels = new Map([...Object.entries(labels), ["escape", "Esc"], ["pageup", "Page Up"], ["pagedown", "Page Down"]]);
-  const lowerAscii = (text: string) => text.replace(/[A-Z]/g, letter => letter.toLowerCase());
-
-  return (keys ?? "").split(/\p{White_Space}+/u).filter(Boolean).map(stroke => {
-    const parts = stroke.split("-");
-    const held = new Set<string>();
-    let key: string;
-    for (let i = 0; i < parts.length; i++) {
-      const part = parts[i];
-      const lower = lowerAscii(part);
-      const mod = modifier.get(lower);
-      if (mod) {
-        held.add(mod);
-      } else if (i === parts.length - 1) {
-        if (/^[A-Z]$/.test(part)) held.add("shift");
-        key = lower;
-      } else if (parts[i + 1] === "" && stroke.endsWith("-")) {
-        key = "-";
-        break;
-      } else if (parts[i + 1].length > 1 && parts[i + 1].startsWith(">")) {
-        key = part;
-        i++;
-      } else {
-        return stroke;
-      }
-    }
-    // A modifier-only stroke presses the first held key in GPUI's priority order.
-    if (key === undefined) {
-      key = ["shift", "control", "alt", "platform", "function"].find(mod => held.has(mod));
-      if (key === undefined) return stroke;
-      held.delete(key);
-    }
-    const first = [...key][0] ?? "";
-    const label = keyLabels.get(key) ?? first.toUpperCase() + key.slice(first.length);
-    return [...Object.keys(labels).filter(mod => held.has(mod)).map(mod => labels[mod]), label].join(mac ? "" : " ");
-  }).join(", ");
-}
 
 export function icon(name: string, size: number) {
   return svg(`mods/workspace-chrome/${name}.svg`).size(size).flex_none();

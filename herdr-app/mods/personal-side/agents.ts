@@ -2,15 +2,16 @@ import { div, image, svg } from "gpui-kit";
 import type { ClickEvent, Color, Context } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, hc, run, shared, setAgentOrder, window, layoutOptions } from "herdr";
-import type { AgentInfo, PaneInfo, Program, Status, TabInfo } from "herdr";
+import type { AgentInfo, Program, Status } from "herdr";
 import { claudeDetail, isClaude } from "./rows.js";
 import type { CoreTerminal, Theme } from "./rows.js";
+import { age, labelsFor } from "./titles.js";
+import type { AgentLabel } from "./titles.js";
+import { helperTrees } from "./helpers.js";
+import type { Helper } from "./helpers.js";
 
-interface AgentLabel { label: string; detail: string | null; key: string }
-interface TitleSource { title: string; program?: Program; terminal?: string | null; address?: string }
 interface PinRequest { pinned: boolean; accepted: boolean; visible: boolean }
 interface StatusChange { s?: string; status?: string; at: number }
-interface Helper { terminal: CoreTerminal; status: string; lines: string[] }
 interface Ranked { agent: AgentInfo; state: string }
 interface AgentGroup { id: string; label: string; members: Ranked[]; state?: string | null }
 
@@ -18,49 +19,6 @@ const rank: Record<string, number> = { blocked: 4, done: 3, working: 2, idle: 1 
 const urgency = (status: string) => rank[status] ?? 0;
 const sections: Record<string, string> = { blocked: "Needs you", done: "Done", working: "Working", idle: "Idle" };
 export const groupedBySpace = () => shared("agents.sort") === "grouped";
-
-// Keep the same title rules as the shipped Agents list.
-const clean = (s: string) => (s ?? "").replace(/^(?:\[ [!.] \] |[✋⏳]\uFE0F?(?=\s)|(?!(?:\p{Emoji}\uFE0F|[#*]\u20E3))[^\p{L}\p{N}\p{Ps}\p{Pi}\p{Emoji_Presentation}])+/u, "").trim();
-
-function labelsFor(list: AgentInfo[]) {
-  const leads = new Map<string, PaneInfo>();
-  for (const pane of panes()) {
-    if (!pane.terminal) continue;
-    const lead = leads.get(pane.tab);
-    if (!lead || (!lead.program?.agent && (pane.program?.agent || (!lead.focused && pane.focused)))) leads.set(pane.tab, pane);
-  }
-  const tabs = new Map<string, TabInfo>(spaces().flatMap(s => s.tabs).map(tab => [tab.id, tab]));
-  const counts = new Map<string, number>();
-  for (const a of list) counts.set(a.tab, (counts.get(a.tab) ?? 0) + 1);
-  const labels = new Map<string, AgentLabel>();
-  const seen = new Map<string, number>();
-  for (const a of list) {
-    const tab = tabs.get(a.tab);
-    const many = counts.get(a.tab) > 1;
-    const lead: TitleSource = many ? a : leads.get(a.tab);
-    const program = lead?.program?.name;
-    const live = clean(lead?.title);
-    const path = /^[~/]|^[A-Za-z]:\\/.test((lead?.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
-    const telling = live && live !== (lead?.terminal ?? lead?.address) && live !== program && !path && !live.includes("@") && live.toLowerCase() !== lead?.program?.key;
-    const label = tab ? ((tab.name === program || !tab.named || many) && telling ? live : tab.name) : a.title || a.program?.name || "";
-    const detail = /^\d+$/.test(label) ? null : label;
-    const key = JSON.stringify([a.space_name, detail]);
-    seen.set(key, (seen.get(key) ?? 0) + 1);
-    labels.set(a.address, { label, detail, key });
-  }
-  for (const entry of labels.values()) {
-    if (entry.detail === null && seen.get(entry.key) > 1) entry.detail = entry.label;
-  }
-  return labels;
-}
-
-function age(ms: number) {
-  const minutes = Math.floor(ms / 60000);
-  if (minutes < 1) return "<1m";
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
-}
 
 function appIcon(program: Program, size: number, t: Theme) {
   if (!program?.icon) return null;
@@ -284,21 +242,7 @@ export class AgentList {
       return { ...agent, pinned: request.pinned };
     });
     const listed = new Map<string, Status>(list.map(a => [a.address, a.status]));
-    const families = new Map<string, CoreTerminal[]>();
-    for (const k of all) {
-      if (!k.parent || k.state !== "live") continue;
-      if (!families.has(k.parent)) families.set(k.parent, []);
-      families.get(k.parent).push(k);
-    }
-    const tree = (parent: string, lead: string[] = []): Helper[] => {
-      const members = families.get(parent) ?? [];
-      return members.flatMap((k, i) => {
-        const last = i === members.length - 1;
-        const status = listed.get(k.address) ?? (k.status === "error" ? "blocked" : k.status === "done" ? "idle" : k.status);
-        return [{ terminal: k, status, lines: [...lead, last ? "└" : "├"] }, ...tree(k.address, [...lead, last ? "" : "│"])];
-      });
-    };
-    const helpers = new Map<string, Helper[]>(list.map(a => [a.address, tree(a.address)]));
+    const helpers = helperTrees(all, listed, list.map(a => a.address));
     const nested = new Set([...helpers.values()].flatMap(ks => ks.map(k => k.terminal.address)));
     const status = (a: AgentInfo) => [a.status, ...helpers.get(a.address).map(k => k.status === "done" ? "idle" : k.status)]
       .reduce((top, next) => urgency(next) > urgency(top) ? next : top, null);
@@ -321,7 +265,7 @@ export class AgentList {
       .child(h_flex().flex_1().min_w(0).justify_end().child(appIcon(a.program, 15, t) ?? div().text_color(a.focused ? t.foreground : t.muted).child(String(i + 1))))
       .child(mark(t, a.status, true))));
 
-    const titles = labelsFor(ordered.map(({ agent }) => agent));
+    const titles = labelsFor(ordered.map(({ agent }) => agent), panes(), spaces());
     const labels = new Map<string, Record<string, string>>(all.map(k => [k.address, k.labels]));
     const shown = focused()?.agent;
     const groups: AgentGroup[] = pinned.length ? [{ id: "pinned", label: "Pinned", members: pinned }] : [];

@@ -9,8 +9,14 @@ import type { Color, Context, Element } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, machines, panes, terminals, run, openOverlay, exec, hc, shared, setShared, watchFolder, window, checking, layoutOptions } from "herdr";
 import type { ExecResult, FolderWatch, PaneInfo, SpaceInfo } from "herdr";
-import { PRIORITY_COLORS, localSpaceId, priorityRank, spaceParent, spacePriority, spaceTopics } from "./rows.js";
-import type { CoreTerminal, Priority, Theme } from "./rows.js";
+import type { CoreTerminal, Theme } from "./rows.js";
+import { PRIORITY_COLORS, spaceParent, spacePriority, spaceTopics } from "./labels.js";
+import type { Priority } from "./labels.js";
+import { DEFAULT_COLOR, EMOJI, assignColors } from "./marks.js";
+import { gitWhere, repoName } from "./git.js";
+import type { GitInfo } from "./git.js";
+import { spaceLocations, spaceTree } from "./tree.js";
+import type { PlacedRow } from "./tree.js";
 
 export interface CoreMachine {
   name: string;
@@ -23,49 +29,15 @@ export interface CoreMachine {
   keeps_running_after_logout?: boolean;
 }
 
-interface GitInfo { name: string; branch: string; ahead: number; behind: number; repo: string; linked: boolean }
 interface ReconnectState { machine: CoreMachine; removed: boolean; busy?: boolean; error?: string | null }
 interface Ordering { key: string; at: number; machines: (string | null)[] }
-interface SpaceRow { w: SpaceInfo; i: number; g: GitInfo | null }
-interface PlacedRow extends SpaceRow { tree: number; kin: boolean }
 type MachineLayout = ReturnType<typeof machines>[number];
 
-// Where a space is now: its first terminal's live folder, else where it was made.
-// `ps`: panes(), read once by the caller (each read copies every pane).
-export function place(s: SpaceInfo, ps: PaneInfo[]): string {
-  const tabs = new Set((s.tabs ?? []).map((c) => c.id));
-  return ps.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder;
-}
-
-function spaceLocations(sp: SpaceInfo[], ps: PaneInfo[]) {
-  const spaceByTab = new Map<string, string>();
-  const cwdBySpace = new Map<string, string>();
-  for (const s of sp) for (const tab of s.tabs ?? []) spaceByTab.set(tab.id, s.id);
-  // Pane order decides the first live folder, even for a space with multiple tabs.
-  for (const pane of ps) {
-    const id = spaceByTab.get(pane.tab);
-    if (id && pane.cwd && !cwdBySpace.has(id)) cwdBySpace.set(id, pane.cwd);
-  }
-  const locations = sp.map(s => {
-    const machine = s.machine ?? null;
-    const cwd = cwdBySpace.get(s.id) ?? s.folder;
-    return { machine, cwd, key: JSON.stringify([machine, cwd]) };
-  });
-  return { spaceByTab, locations };
-}
 const RAIL_CELL = 32;
 // A space's name and its git tail never shrink below this, so a short one ("api")
 // stays readable instead of turning into an ellipsis next to a long branch.
 const SIDE_MIN = 48;
 const railCell = (el: Element) => h_flex().flex_none().justify_center().child(el);
-const base = (path: string) => path.replace(/\/+$/, "").split("/").pop();
-// A repo's name from its git folder: the folder holding .git, a bare repo's own
-// name, or the folder holding a hidden bare repo (<project>/.bare).
-const repoName = (common: string) => {
-  if (common.endsWith("/.git")) return base(common.slice(0, -5));
-  const own = base(common);
-  return own === ".bare" ? base(common.slice(0, -own.length - 1)) : own.replace(/\.git$/, "");
-};
 // Changes made outside Herdr (an editor's save, a commit in another app): looked
 // for this often, in repos the list shows, while the window is in front.
 const FALLBACK = 60000;
@@ -82,11 +54,6 @@ async function both(a: Promise<ExecResult>, b: Promise<ExecResult>) {
   return done.map((d) => (d as PromiseFulfilledResult<ExecResult>).value);
 }
 
-export const PALETTE = [
-  ["ansi6", "Cyan"], ["ansi3", "Yellow"], ["ansi4", "Blue"],
-  ["ansi5", "Magenta"], ["ansi2", "Green"], ["ansi1", "Red"],
-];
-export const DEFAULT_COLOR = PALETTE[0][0];
 // A colored square with the space's first letter, or its leading emoji. Theme colors can be
 // too pale under a letter, so color names map to one strong color per hue, light and dark alike.
 const STRONG: Record<string, Color> = { ansi6: "#1b8a7e", ansi3: "#c8653a", ansi4: "#3f74d9", ansi5: "#7461e0", ansi2: "#2f8f55", ansi1: "#c24f84" };
@@ -106,11 +73,6 @@ const letterMark = (name: string, fill: Color, size: number, text: number) => h_
 
 const colorFill = (t: Theme, color: string): Color => typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color)
   ? color as Color : t[color ?? DEFAULT_COLOR] ?? t[DEFAULT_COLOR];
-
-// Keep the whole leading emoji in the avatar (same rule in spaces and picker).
-// Newer pictographs such as 🖥 may be drawn as emoji without VS16. A trailing
-// selector, modifier or joiner can signal that we matched only part of a glyph.
-const EMOJI = /^(?:[#*0-9]\uFE0F?\u20E3|\p{Regional_Indicator}{2}|(?:\p{Emoji_Presentation}|(?=[\u{1F000}-\u{1FFFF}])\p{Extended_Pictographic}|\p{Extended_Pictographic}(?=\uFE0F)|\p{Emoji_Modifier_Base}(?=\p{Emoji_Modifier}))\uFE0F?[\p{Emoji_Modifier}\u{E0020}-\u{E007F}]*(?:\u200D\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?)*)(?![\p{Grapheme_Extend}\p{Emoji_Modifier}\u200D])/u;
 
 // A space speaks up only when something in it needs you.
 function glyph(status: string) {
@@ -431,66 +393,11 @@ export class SpaceList {
         this.shown.add(w.id);
       return { w, i, g: this.git[key] ?? null };
     });
-    const prio = (id: string) => this.prio[id] ?? null;
-    const at = (machine: string | null, local: string) => JSON.stringify([machine ?? null, local]);
-    const byLocal = new Map<string, SpaceRow>(list.map(r => [at(r.w.machine, localSpaceId(r.w)), r]));
-    const mains = new Map<string, SpaceRow>(); // repo -> the first space on its main checkout
-    for (const r of list) if (r.g && !r.g.linked && !mains.has(r.g.repo)) mains.set(r.g.repo, r);
-    // A space sits under the space its terminals name with space.parent, else under its main checkout's.
-    // One with a priority of its own leaves that group so it can sort by it.
-    const parent = new Map<SpaceRow, SpaceRow | null>(list.map(r => {
-      const named = this.parents[r.w.id];
-      const p = (named && byLocal.get(at(r.w.machine, named))) || (r.g?.linked ? mains.get(r.g.repo) : null) || null;
-      return [r, p && p !== r && (prio(r.w.id) === null || prio(r.w.id) === prio(p.w.id)) ? p : null];
-    }));
-    // Spaces that name each other in a loop have no top: the first of them becomes one.
-    for (const r of list) {
-      const seen = new Set();
-      for (let p = r; p; p = parent.get(p)) {
-        if (seen.has(p)) { parent.set(r, null); break; }
-        seen.add(p);
-      }
-    }
+    const { rows: out, parents } = spaceTree(list, this.prio, this.parents);
     // NOTE: personal-picker reads space.parents to draw the same tree.
-    const parents: Record<string, string> = {};
-    for (const r of list) if (parent.get(r)) parents[r.w.id] = parent.get(r).w.id;
     const known = (shared("space.parents") ?? {}) as Record<string, string>;
     if (Object.keys(known).length !== Object.keys(parents).length || Object.entries(parents).some(([id, p]) => known[id] !== p))
       setShared("space.parents", parents);
-    const kids = new Map<SpaceRow, SpaceRow[]>();
-    for (const r of list) {
-      const p = parent.get(r);
-      if (!p) continue;
-      if (!kids.has(p)) kids.set(p, []);
-      kids.get(p).push(r);
-    }
-    let out: PlacedRow[] = [];
-    // tree: how deep a space sits under its top; kin: it is a checkout of its parent's repo.
-    const walk = (r: SpaceRow, tree: number): void => {
-      const p = parent.get(r);
-      out.push({ ...r, tree, kin: Boolean(p && r.g && p.g && r.g.repo === p.g.repo) });
-      for (const k of kids.get(r) ?? []) walk(k, tree + 1);
-    };
-    for (const r of list) if (!parent.get(r)) walk(r, 0);
-    // Each machine's checkouts (with their worktrees) by priority, P1 first and none last, keeping the
-    // order within one priority. Each machine keeps its places in the list.
-    const units: PlacedRow[][] = [];
-    for (const r of out) {
-      if (r.tree && units.length) units.at(-1).push(r);
-      else units.push([r]);
-    }
-    const slots = new Map<string | null, number[]>();
-    units.forEach((u, at) => {
-      const m = u[0].w.machine ?? null;
-      if (!slots.has(m)) slots.set(m, []);
-      slots.get(m).push(at);
-    });
-    const sorted = units.slice();
-    for (const at of slots.values()) {
-      const mine = at.map(k => units[k]).sort((a, b) => priorityRank(prio(a[0].w.id)) - priorityRank(prio(b[0].w.id)));
-      at.forEach((k, n) => { sorted[k] = mine[n]; });
-    }
-    out = sorted.flat();
     // Simulate the batch so later indexes include earlier moves. An attempted
     // write can lose a sync conflict: allow the echo to settle before retrying.
     const order = sp.map(w => w.id);
@@ -602,22 +509,10 @@ export class SpaceList {
     });
   }
 
-  // Only what's unusual, after the name: "herdr \u00b7 spike \u21912 \u21931". The repo or
-  // branch goes when the name already says it (a worktree is named after its branch),
-  // and master/main go: nearly every space is on one. When the row is full, it
+  // Only what's unusual, after the name: "herdr \u00b7 spike \u21912 \u21931". When the row is full, it
   // and the name both start from their text's width and give way in proportion.
   gitTail(g: GitInfo, tree: number | boolean, name: string, t: Theme) {
-    const raw = g.branch ?? "detached";
-    const fullName = name.toLowerCase();
-    const emoji = EMOJI.exec(name)?.[0];
-    const label = emoji ? name.slice(emoji.length).trim().toLowerCase() : fullName;
-    const same = (a: string) => {
-      const text = a.toLowerCase();
-      return text === fullName || text === label;
-    };
-    const branch = same(raw) || raw === "master" || raw === "main" ? "" : raw;
-    const repo = tree || same(g.name) ? "" : g.name;
-    const where = [repo, branch].filter(Boolean).join(" \u00b7 ");
+    const where = gitWhere(g, tree, name);
     return h_flex()
       .flex_auto()
       .min_w(where ? SIDE_MIN : 0)
@@ -733,16 +628,7 @@ export class SpaceList {
         changed = true;
       }
     }
-    const counts = new Map<string, number>(PALETTE.map(([token]) => [token, 0]));
-    for (const color of Object.values(colors)) if (counts.has(color)) counts.set(color, counts.get(color) + 1);
-    for (const p of sp) {
-      if (colors[p.id] || p.name === "~") continue;
-      let color = DEFAULT_COLOR;
-      for (const [token, count] of counts) if (count < counts.get(color)) color = token;
-      colors[p.id] = color;
-      counts.set(color, counts.get(color) + 1);
-      changed = true;
-    }
+    if (assignColors(colors, sp)) changed = true;
     if (changed) setShared("space.colors", colors);
     ({ prio: this.prio, parents: this.parents } = spaceLabels(sp));
     this.topics = spaceTopics(sp, panes());
