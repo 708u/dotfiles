@@ -9,9 +9,15 @@ import { View, div, svg } from "gpui-kit";
 import type { AsyncContext, Color, Context, Element, FocusHandle } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, spaces, terminals, panes, run, hc, theme, settings, props, closeOverlay, openOverlay, shared, setShared } from "herdr";
-import type { AgentInfo, PaneInfo, SpaceInfo, Status, TabInfo } from "herdr";
+import type { AgentInfo, SpaceInfo, Status, TabInfo } from "herdr";
 import type { Props } from "gpui-shell";
 import { filterTerms, matchesTerms } from "./filter.js";
+import { spaceAvatar } from "./avatar.js";
+import { PROJECT_COLORS, assignColors } from "./colors.js";
+import { label } from "./label.js";
+import { listRows } from "./rows.js";
+import type { ListRow } from "./rows.js";
+import { spaceTree, teamSize } from "./tree.js";
 
 type Theme = Record<string, Color>;
 
@@ -30,61 +36,21 @@ interface TabRow {
   depth: number;
 }
 
-type Row =
-  | ({ kind: "ctx" } & TabRow)
-  | { kind: "earlier"; count: number }
-  | { kind: "new" }
-  | { kind: "space"; machine: string | null };
+type Row = ListRow<TabRow>;
 
 const LIST_MAX = 520;
 
 const MARK: Record<string, Color> = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
 
-// Space colors, kept by space id in shared "space.colors": a theme
-// color name ("ansi6") or a picked #rrggbb. A space seen without one gets
-// the theme color fewest spaces use, once; every mod does the same in the
-// same order, so they agree, and adding or renaming spaces moves nothing.
-const PROJECT_COLORS = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
 function spaceColors(): Record<string, string> {
-  const ids = new Set(spaces().map((p) => p.id));
-  const kept = Object.fromEntries(Object.entries(shared("space.colors") as Record<string, string> ?? {}).filter(([id]) => ids.has(id)));
-  let changed = Object.keys(kept).length !== Object.keys(shared("space.colors") as Record<string, string> ?? {}).length;
-  for (const p of spaces()) {
-    if (kept[p.id] || p.name === "~") continue;
-    const uses = (c: string) => Object.values(kept).filter((v) => v === c).length;
-    kept[p.id] = PROJECT_COLORS.reduce((best, c) => (uses(c) < uses(best) ? c : best));
-    changed = true;
-  }
-  if (changed) setShared("space.colors", kept);
-  return kept;
+  const { colors, changed } = assignColors(spaces(), shared("space.colors") as Record<string, string> ?? {});
+  if (changed) setShared("space.colors", colors);
+  return colors;
 }
 function spaceColor(t: Theme, p: SpaceInfo): Color {
   if (p.name === "~") return t.dim;
   const c = spaceColors()[p.id] ?? PROJECT_COLORS[0];
   return c.startsWith("#") ? c as Color : (MARK[c] ?? t[c]);
-}
-
-// Keep the whole leading emoji in the avatar (same rule in spaces and picker).
-// Newer pictographs such as 🖥 may be drawn as emoji without VS16. A trailing
-// selector, modifier or joiner can signal that we matched only part of a glyph.
-const EMOJI = /^(?:[#*0-9]\uFE0F?\u20E3|\p{Regional_Indicator}{2}|(?:\p{Emoji_Presentation}|(?=[\u{1F000}-\u{1FFFF}])\p{Extended_Pictographic}|\p{Extended_Pictographic}(?=\uFE0F)|\p{Emoji_Modifier_Base}(?=\p{Emoji_Modifier}))\uFE0F?[\p{Emoji_Modifier}\u{E0020}-\u{E007F}]*(?:\u200D\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?)*)(?![\p{Grapheme_Extend}\p{Emoji_Modifier}\u200D])/u;
-function spaceAvatar(name: string) {
-  return EMOJI.exec(name)?.[0] ?? ([...name][0]?.toUpperCase() ?? "?");
-}
-
-// NOTE: label() and clean() follow the personal-tabs tab bar, so a tab reads the same in both.
-// A tab nobody named is called by its position, which says nothing about the work. Where its agent's
-// title says nothing either, its terminal's name (hc run --name) is the only thing telling tabs apart here.
-const clean = (s: string) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
-function label(tab: TabInfo, lead: PaneInfo, terminalName: string) {
-  const prog = lead?.program?.name;
-  const base = tab.named ? tab.name : terminalName ?? prog ?? "Terminal";
-  if (!lead?.program?.agent) return base;
-  const live = clean(lead.title);
-  // clean() would strip a path's leading ~ or /: test the title with only its status glyph gone.
-  const path = /^[~/]|^[A-Za-z]:\\/.test((lead.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
-  const telling = live && live !== lead.terminal && live !== prog && !path && !live.includes("@") && live.toLowerCase() !== lead.program.key;
-  return (tab.name === prog || !tab.named) && telling ? live : base;
 }
 
 export default class Picker extends View {
@@ -131,24 +97,10 @@ export default class Picker extends View {
     const all = agents();
     const allPanes = panes();
     const live = terminals().filter((x) => x.state === "live");
-    const teamOf = (addrs: string[]) => {
-      let n = 0;
-      const walk = (a: string) => live.filter((x) => x.parent === a).forEach((k) => (n++, walk(k.address)));
-      addrs.forEach(walk);
-      return n;
-    };
     const sp = spaces();
-    const ids = new Set(sp.map((w) => w.id));
-    const named = (shared("space.parents") ?? {}) as Record<string, string>;
-    const parentOf = (w: SpaceInfo) => (ids.has(named[w.id]) && named[w.id] !== w.id ? named[w.id] : null);
-    const byId = new Map(sp.map((w) => [w.id, w]));
-    const ancestors = (w: SpaceInfo) => {
-      const out: SpaceInfo[] = [];
-      for (let p = parentOf(w); p && !out.some((a) => a.id === p) && p !== w.id; p = parentOf(byId.get(p))) out.push(byId.get(p));
-      return out;
-    };
+    const tree = spaceTree(sp, (shared("space.parents") ?? {}) as Record<string, string>);
     const groups = new Map(sp.map((w) => {
-      const names = [w.name, ...ancestors(w).map((a) => a.name)];
+      const names = [w.name, ...tree.ancestors(w).map((a) => a.name)];
       const ctxs = w.tabs
         .map((ctx) => {
           const mine = all.filter((a) => a.tab === ctx.id);
@@ -156,52 +108,12 @@ export default class Picker extends View {
           // Remote panes may name their terminal without the machine; terminals() always has it.
           const address = lead?.terminal && w.machine && !lead.terminal.startsWith(`${w.machine}/`) ? `${w.machine}/${lead.terminal}` : lead?.terminal;
           const terminalName = live.find((x) => x.address === address)?.name ?? undefined;
-          return { w, ctx, mine, label: label(ctx, lead, terminalName), team: teamOf(mine.map((a) => a.address)), depth: 0 };
+          return { w, ctx, mine, label: label(ctx, lead, terminalName), team: teamSize(live, mine.map((a) => a.address)), depth: 0 };
         })
         .filter((c) => matchesTerms(terms, [...names, c.label, ...c.mine.map((a) => a.program?.name ?? "")]));
       return [w.id, ctxs] as const;
     }));
-    // A space and the spaces under it (as the sidebar nests them) stay together, children right
-    // after their parent; a child is indented only under a parent that has rows here.
-    const kids = new Map<string, SpaceInfo[]>();
-    for (const w of sp) {
-      const p = ancestors(w).length ? parentOf(w) : null;
-      if (p) kids.set(p, [...(kids.get(p) ?? []), w]);
-    }
-    const visited = new Set<string>();
-    // Tops first; a space only reachable through a loop of parents becomes a top of its own.
-    const tops = [...sp.filter((w) => !ancestors(w).length), ...sp.filter((w) => ancestors(w).length)];
-    const units = tops.map((top) => {
-      const tabs: TabRow[] = [];
-      const shown: SpaceInfo[] = [];
-      const walk = (w: SpaceInfo, depth: number) => {
-        if (visited.has(w.id)) return;
-        visited.add(w.id);
-        const mine = groups.get(w.id);
-        for (const c of mine) tabs.push({ ...c, depth });
-        if (mine.length) shown.push(w);
-        for (const k of kids.get(w.id) ?? []) walk(k, depth + (mine.length ? 1 : 0));
-      };
-      walk(top, 0);
-      return { tabs, shown };
-    }).filter((u) => u.tabs.length);
-    const busy = units.filter((u) => u.shown.some((w) => w.status));
-    const quiet = units.filter((u) => !u.shown.some((w) => w.status));
-    const blocked = (u: { shown: SpaceInfo[] }) => (u.shown.some((w) => w.status === "blocked") as unknown as number);
-    busy.sort((a, b) => blocked(b) - blocked(a));
-    const out: Row[] = [];
-    const add = (u: { tabs: TabRow[] }) => {
-      for (const c of u.tabs) out.push({ kind: "ctx", ...c });
-    };
-    busy.forEach(add);
-    if (quiet.length) {
-      out.push({ kind: "earlier", count: quiet.reduce((n, u) => n + u.shown.length, 0) });
-      if (showEarlier || terms.length) quiet.forEach(add);
-    }
-    out.push({ kind: "new" });
-    out.push({ kind: "space", machine: null });
-    for (const m of this.machines) out.push({ kind: "space", machine: m });
-    return out;
+    return listRows(tree.units(groups), showEarlier || terms.length > 0, this.machines);
   }
 
   go(r: Row, cx?: Context) {
