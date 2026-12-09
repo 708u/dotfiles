@@ -19,4 +19,19 @@ describe("previewLanguage", () => {
   test("falls back to plain text without an extension", () => {
     expect(previewLanguage("Makefile")).toBe("txt");
   });
+
+  test("takes the extension from the file name, not from a folder", () => {
+    expect(previewLanguage("conf.d/settings")).toBe("txt");
+    expect(previewLanguage("conf.d/app.toml")).toBe("yaml");
+  });
+
+  test("ignores the case of the extension", () => {
+    expect(previewLanguage("README.TS")).toBe("js");
+    expect(previewLanguage("NOTES.MD")).toBe("md");
+  });
+
+  test("does not take a property every object has as a language", () => {
+    expect(previewLanguage("a.constructor")).toBe("constructor");
+    expect(previewLanguage("a.toString")).toBe("tostring");
+  });
 });
