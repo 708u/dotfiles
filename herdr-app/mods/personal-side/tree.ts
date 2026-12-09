@@ -45,13 +45,15 @@ export function spaceTree(list: SpaceRow[], priorities: Record<string, Priority>
     const p = (named && byLocal.get(at(r.w.machine, named))) || (r.g?.linked ? mains.get(r.g.repo) : null) || null;
     return [r, p && p !== r && (prio(r.w.id) === null || prio(r.w.id) === prio(p.w.id)) ? p : null];
   }));
-  // Spaces that name each other in a loop have no top: the first of them becomes one.
+  // Spaces that name each other in a loop have no top: the first of them in the list becomes one,
+  // and a space under the loop stays under it.
   for (const r of list) {
-    const seen = new Set();
-    for (let p = r; p; p = parent.get(p)) {
-      if (seen.has(p)) { parent.set(r, null); break; }
-      seen.add(p);
-    }
+    const path: SpaceRow[] = [];
+    let p = r;
+    while (p && !path.includes(p)) { path.push(p); p = parent.get(p); }
+    if (!p) continue;
+    const loop = path.slice(path.indexOf(p));
+    parent.set(loop.reduce((a, b) => (list.indexOf(b) < list.indexOf(a) ? b : a)), null);
   }
   const parents: Record<string, string> = {};
   for (const r of list) if (parent.get(r)) parents[r.w.id] = parent.get(r).w.id;

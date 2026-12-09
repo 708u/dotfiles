@@ -78,4 +78,12 @@ describe("spaceTree", () => {
     expect(parents).toEqual({ b: "a" });
     expect(tree([row("a")], {}, { a: "a" }).parents).toEqual({});
   });
+
+  test("keeps a space under a loop under it, whatever the order of the list", () => {
+    const named = { r: "a", a: "b", b: "a" };
+    const before = tree([row("r"), row("a"), row("b")], {}, named);
+    expect(before.parents).toEqual({ r: "a", b: "a" });
+    expect(shape(before.rows)).toEqual([["a", 0], ["r", 1], ["b", 1]]);
+    expect(tree([row("a"), row("b"), row("r")], {}, named).parents).toEqual({ r: "a", b: "a" });
+  });
 });
