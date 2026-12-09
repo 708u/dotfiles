@@ -1,7 +1,8 @@
 // Open a new space on a ghq repository.
 // Type to filter, ↑/↓ to choose, Enter to make the space and start Claude Code in it,
-// Tab to switch the machine it is made on, ←/→ to choose its priority, Esc to leave.
-// Commands for scripts: machine, priority:left|right|P1|P2|P3, filter:<text>,
+// Tab to switch the machine it is made on, Shift-Tab to open only a shell instead of
+// Claude Code, ←/→ to choose its priority, Esc to leave.
+// Commands for scripts: machine, agent, priority:left|right|P1|P2|P3, filter:<text>,
 // pick:<n> (the n-th shown row, 1-based), dir:<path>.
 
 import { View, div } from "gpui-kit";
@@ -67,6 +68,7 @@ export default class OpenSpace extends View {
   declare origin: Origin;
   declare machine: string | null;
   declare priority: string;
+  declare agent: boolean;
   declare query: string;
   declare at: number;
   declare lists: Map<string, RepoList>;
@@ -84,6 +86,7 @@ export default class OpenSpace extends View {
     this.origin = { machine: address.includes("/") ? address.split("/")[0] : null, cwd: f?.cwd ?? null };
     this.machine = this.origin.machine;
     this.priority = "P2";
+    this.agent = true;
     this.query = "";
     this.at = 0;
     this.lists = new Map();
@@ -224,8 +227,10 @@ export default class OpenSpace extends View {
     const machine = this.machine;
     try {
       // focus false keeps this overlay open until the label is set; the space is shown after.
+      // Without --argv, space.new starts the machine's default shell.
+      const argv = this.agent ? ["--argv", JSON.stringify(["claude"])] : [];
       const r = await exec("herdr-app", ["do", "space.new", "--name", basename(dir), "--folder", dir,
-        "--argv", JSON.stringify(["claude"]), "--machine", machine ?? "", "--focus", "false"]);
+        ...argv, "--machine", machine ?? "", "--focus", "false"]);
       let made: SpaceNewResult = {};
       try { made = JSON.parse(r.stdout); } catch {}
       if (r.code !== 0 || !made.space) throw new Error(made.error || r.stderr.trim() || r.stdout.trim() || "space.new failed");
@@ -246,6 +251,7 @@ export default class OpenSpace extends View {
     const [name, ...rest] = c.split(":");
     const arg = rest.join(":");
     if (name === "machine") this.nextMachine(cx);
+    else if (name === "agent") this.agent = !this.agent;
     else if (name === "priority") {
       if (PRIORITIES.includes(arg)) this.priority = arg;
       else this.movePriority(arg === "left" ? -1 : 1);
@@ -308,12 +314,17 @@ export default class OpenSpace extends View {
       })
       .child(
         h_flex().gap(8).items_center()
+          // A fixed width keeps the machine name in place when the label switches.
+          .child(h_flex().w(56).flex_none().justify_center().py(1).rounded(5).text_size(12).border_1()
+            .when(this.agent, (el) => el.font_bold().text_color(t.accent).border_color(t.accent))
+            .when(!this.agent, (el) => el.text_color(t.dim).border_color(t.border))
+            .child(this.agent ? "claude" : "shell"))
           .child(div().text_size(15).font_semibold().text_color(t.foreground).child(this.machineLabel()))
           .child(div().flex_1())
           .children(PRIORITIES.map(chip))
           .child(div().id("os-esc").px(6).py(2).rounded(5).text_size(11).text_color(t.dim).cursor_pointer()
             .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => this.close()).child("Esc")))
-      .child(div().text_size(12).text_color(t.dim).child("enter: 新しく作る / tab: 作成先の machine を切り替える / ←→: 優先度を選択する"))
+      .child(div().text_size(12).text_color(t.dim).child("enter: 新しく作る / tab: 作成先の machine を切り替える / shift+tab: Claude Code を起動するか切り替える / ←→: 優先度を選択する"))
       .child(
         h_flex().h(34).flex_none().px(10).gap(6).items_center().rounded(8).border_1().border_color(this.handle.is_focused() ? t.accent : t.border).bg(t.background)
           .child(div().text_color(t.dim).child("space>"))

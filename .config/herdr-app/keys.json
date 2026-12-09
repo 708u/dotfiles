@@ -91,6 +91,7 @@
     "cmd-backspace": "send:\u0015"
   },
   "mod:open-space": {
-    "tab": "open-space.machine"
+    "tab": "open-space.machine",
+    "shift-tab": "open-space.agent"
   }
 }
