@@ -19,6 +19,13 @@ describe("statusMarks", () => {
     });
   });
 
+  test("marks both sides adding or deleting a path as a conflict", () => {
+    expect(statusMarks("AA both-added.txt\0DD both-deleted.txt\0", "/repo")).toEqual({
+      "/repo/both-added.txt": "U",
+      "/repo/both-deleted.txt": "U",
+    });
+  });
+
   test("keys paths with spaces under the root", () => {
     expect(statusMarks(" M dir/a b.txt\0", "/repo/")).toEqual({ "/repo/dir/a b.txt": "M" });
   });
