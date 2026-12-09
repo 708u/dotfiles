@@ -329,8 +329,9 @@ export default class OpenSpace extends View {
       .child(
         h_flex().h(34).flex_none().px(10).gap(6).items_center().rounded(8).border_1().border_color(this.handle.is_focused() ? t.accent : t.border).bg(t.background)
           .child(div().text_color(t.dim).child("space>"))
-          .child(div().text_color(t.foreground).child(this.query))
-          .child(div().w(1.5).h(16).bg(t.foreground).loop("opacity", { from: 0.2, to: 1, period: 1000 }))
+          .child(h_flex().items_center()
+            .child(div().text_color(t.foreground).child(this.query))
+            .child(div().w(1.5).h(16).bg(t.foreground).loop("opacity", { from: 0.2, to: 1, period: 1000 })))
           .child(div().flex_1())
           .child(div().text_size(11).text_color(t.dim).child(this.busy ? "作成中…" : pickable + " 件")))
       .when(!!this.error, (el) => el.child(div().text_size(12).text_color(t.blocked).child(this.error)))
