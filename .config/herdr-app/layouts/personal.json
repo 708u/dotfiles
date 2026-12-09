@@ -1,5 +1,9 @@
 {
   "id": "root",
+  "theme": {
+    "light": "paper",
+    "dark": "ayu-mirage"
+  },
   "cloned_from": {
     "name": "main",
     "version": "0.1.20"

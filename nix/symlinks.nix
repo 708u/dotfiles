@@ -33,10 +33,11 @@ let
     force = true;
   };
 
-  # ~/.config/herdr-app にはアプリが書き込むファイルも置かれているため、ディレクトリ全体をリンクするのではなく、layout、keys.json、各 mod を 1 つずつリンクする。
+  # ~/.config/herdr-app にはアプリが書き込むファイルも置かれているため、ディレクトリ全体をリンクするのではなく、layout、theme、keys.json、各 mod を 1 つずつリンクする。
   herdrAppFiles = {
     "herdr-app/keys.json" = herdrAppLink "keys.json";
     "herdr-app/layouts/personal.json" = herdrAppLink "layouts/personal.json";
+    "herdr-app/themes/ayu-mirage.json" = herdrAppLink "themes/ayu-mirage.json";
   } // lib.mapAttrs' (name: _:
     lib.nameValuePair "herdr-app/mods/${name}" (herdrAppLink "mods/${name}")) herdrAppMods;
 in
