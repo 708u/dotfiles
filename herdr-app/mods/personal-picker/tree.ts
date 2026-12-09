@@ -38,10 +38,19 @@ export function spaceTree<S extends { id: string }>(sp: S[], parents: Record<str
   return { ancestors, units };
 }
 
-// How many terminals were started under these, at any depth.
+// How many terminals were started under these, at any depth, each counted once. One of addrs
+// started under another is not counted, and a loop of parents ends the walk.
 export function teamSize(live: { address?: string; parent?: string | null; [key: string]: unknown }[], addrs: string[]) {
+  const seen = new Set(addrs);
   let n = 0;
-  const walk = (a: string) => live.filter((x) => x.parent === a).forEach((k) => (n++, walk(k.address)));
+  const walk = (a: string) => {
+    for (const k of live) {
+      if (k.parent !== a || seen.has(k.address)) continue;
+      seen.add(k.address);
+      n++;
+      walk(k.address);
+    }
+  };
   addrs.forEach(walk);
   return n;
 }

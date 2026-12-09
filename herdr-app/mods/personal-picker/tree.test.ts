@@ -84,4 +84,21 @@ describe("teamSize", () => {
     expect(teamSize(live, ["x"])).toBe(0);
     expect(teamSize(live, [])).toBe(0);
   });
+
+  test("does not count one of the given terminals started under another", () => {
+    const live = [
+      { address: "a2", parent: "a1" },
+      { address: "h", parent: "a2" },
+    ];
+    expect(teamSize(live, ["a1", "a2"])).toBe(1);
+  });
+
+  test("counts each terminal once when parents form a loop", () => {
+    const live = [
+      { address: "b", parent: "a" },
+      { address: "c", parent: "b" },
+      { address: "a", parent: "c" },
+    ];
+    expect(teamSize(live, ["a"])).toBe(2);
+  });
 });
