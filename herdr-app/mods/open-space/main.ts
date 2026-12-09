@@ -321,8 +321,8 @@ export default class OpenSpace extends View {
       .child(
         h_flex().gap(8).items_center()
           .child(div().text_size(15).font_semibold().text_color(t.foreground).child(this.machineLabel()))
-          .children(PRIORITIES.map(chip))
           .child(div().flex_1())
+          .children(PRIORITIES.map(chip))
           .child(div().id("os-esc").px(6).py(2).rounded(5).text_size(11).text_color(t.dim).cursor_pointer()
             .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(() => this.close()).child("Esc")))
       .child(div().text_size(12).text_color(t.dim).child("enter: 新しく作る / tab: 作成先の machine を切り替える / ←→: 優先度を選択する"))
