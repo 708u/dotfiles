@@ -1,4 +1,4 @@
-// Open a new space on a folder: the focused terminal's folder or a ghq repository.
+// Open a new space on a ghq repository.
 // Type to filter, ↑/↓ to choose, Enter to make the space and start Claude Code in it,
 // Tab to switch the machine it is made on, ←/→ to choose its priority, Esc to leave.
 // Commands for scripts: machine, priority:left|right|P1|P2|P3, filter:<text>,
@@ -18,13 +18,12 @@ interface Origin {
 interface RepoList {
   state: "loading" | "ready" | "error";
   root: string | null;
-  home: string | null;
   repos: { path: string; name: string }[];
   promise?: Promise<void>;
 }
 
 type Row =
-  | { kind: "cwd" | "repo"; path: string; label: string }
+  | { kind: "repo"; path: string; label: string }
   | { kind: "info" | "error"; label: string };
 
 interface SpaceNewResult {
@@ -39,9 +38,9 @@ const PRIORITY_COLORS: Record<string, Color> = { P1: "#e06c75", P2: "#e5c07b", P
 
 // Globbing host/owner/repo is much faster than ghq list, which walks the whole root.
 // A linked worktree has a .git file, so only primary checkouts match. The first line
-// carries the root and home so the caller can shorten paths of that machine.
+// carries the root so the caller can find which repository a folder belongs to.
 const LIST_SCRIPT = 'root=$(ghq root 2>/dev/null); [ -n "$root" ] || root="$HOME/ghq"; ' +
-  'printf "#\\t%s\\t%s\\n" "$root" "$HOME"; ' +
+  'printf "#\\t%s\\n" "$root"; ' +
   'for g in "$root"/*/*/*/.git/; do [ -d "$g" ] || continue; d=${g%/.git/}; printf "%s\\t%s\\n" "$d" "${d#"$root"/}"; done';
 
 const basename = (p: string) => p.replace(/\/+$/, "").split("/").pop() || p;
@@ -127,14 +126,14 @@ export default class OpenSpace extends View {
     const k = this.key(machine);
     const cur = this.lists.get(k);
     if (cur && cur.state !== "error") return cur.promise;
-    const entry: RepoList = { state: "loading", root: null, home: null, repos: [] };
+    const entry: RepoList = { state: "loading", root: null, repos: [] };
     entry.promise = (async () => {
       try {
         const r = await exec("sh", ["-c", LIST_SCRIPT], { on: machine, timeout: 10000 });
         if (r.code !== 0) throw new Error(r.stderr);
         for (const line of r.stdout.split("\n")) {
-          const [a, b, c] = line.split("\t");
-          if (a === "#") { entry.root = b; entry.home = c; }
+          const [a, b] = line.split("\t");
+          if (a === "#") entry.root = b;
           // A remote shell can print terminal control sequences; keep only path lines.
           else if (a?.startsWith("/") && b) entry.repos.push({ path: a, name: b });
         }
@@ -161,31 +160,20 @@ export default class OpenSpace extends View {
     }
   }
 
-  // Under the ghq root the folder is written like the repository rows.
-  cwdLabel() {
-    const cwd = this.origin.cwd;
-    const list = this.lists.get(this.key(this.origin.machine));
-    if (list?.root && cwd.startsWith(list.root + "/")) return cwd.slice(list.root.length + 1);
-    if (list?.home && (cwd === list.home || cwd.startsWith(list.home + "/"))) return "~" + cwd.slice(list.home.length);
-    return cwd;
-  }
-
   machineLabel() {
     return this.machine ?? this.host ?? "this computer";
   }
 
   rows(): Row[] {
     const out: Row[] = [];
-    const here = this.machine === this.origin.machine;
-    if (here && this.origin.cwd) out.push({ kind: "cwd", path: this.origin.cwd, label: "+ " + this.cwdLabel() });
     const list = this.lists.get(this.key(this.machine));
     if (!list || list.state === "loading") out.push({ kind: "info", label: "読み込み中…" });
     else if (list.state === "error") out.push({ kind: "error", label: "! " + this.machineLabel() + " に接続できない" });
     else {
-      // On another machine, the repository the current folder belongs to comes first, so Enter alone picks it.
-      const pin = here ? null : this.originRepo;
+      // The repository the current folder belongs to comes first, so Enter alone picks it.
+      const pin = this.originRepo;
       const repos = pin ? [...list.repos.filter((r) => r.name === pin), ...list.repos.filter((r) => r.name !== pin)] : list.repos;
-      for (const r of repos) out.push({ kind: "repo", path: r.path, label: "  " + r.name });
+      for (const r of repos) out.push({ kind: "repo", path: r.path, label: r.name });
     }
     if (!this.query) return out;
     return out
@@ -227,7 +215,7 @@ export default class OpenSpace extends View {
       await this.load(this.machine);
       return;
     }
-    if (r.kind === "cwd" || r.kind === "repo") await this.create(r.path);
+    if (r.kind === "repo") await this.create(r.path);
   }
 
   async create(dir: string) {
@@ -271,7 +259,7 @@ export default class OpenSpace extends View {
     const rows = this.rows();
     this.at = Math.max(0, Math.min(this.at, rows.length - 1));
     const sel = rows[this.at];
-    const pickable = rows.filter((r) => r.kind === "cwd" || r.kind === "repo").length;
+    const pickable = rows.filter((r) => r.kind === "repo").length;
 
     const chip = (p: string) =>
       div().px(6).py(1).rounded(5).text_size(12).border_1()
