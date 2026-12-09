@@ -6,7 +6,7 @@ paths:
 
 # herdr-app
 
-herdr-app の mod のソースは `herdr-app/mods/<mod>/` にあり、`make herdr-mods` で `.config/herdr-app/mods/<mod>/` にビルドされる。`.config/herdr-app/` には個人用の layout と `keys.json` もそのまま配置されている。アプリ自身も `~/.config/herdr-app/` にファイルを書き込むため、`symlinks.nix` が layout、`keys.json`、ビルド済みの各 mod をそのディレクトリへ 1 つずつリンクしている。
+herdr-app の mod のソースは `herdr-app/mods/<mod>/` にあり、`make herdr-mods` で `.config/herdr-app/mods/<mod>/` にビルドされる。`.config/herdr-app/` には個人用の layout、theme、`keys.json` もそのまま配置されている。アプリ自身も `~/.config/herdr-app/` にファイルを書き込むため、`symlinks.nix` が layout、theme、`keys.json`、ビルド済みの各 mod をそのディレクトリへ 1 つずつリンクしている。
 
 ## コマンド
 
@@ -34,7 +34,7 @@ herdr-app check .config/herdr-app/mods/<mod>
 
 ## 注意点
 
-- **リロード**: アプリは symlink のリンク先を監視しない。`make herdr-mods` と `make herdr-watch` は、ビルド済みの mod を変更した後に mod の symlink を touch する。layout や `keys.json` を編集した後は、アプリが再読み込みするように、`~/.config/herdr-app/` 内の対応する symlink に対して `touch -h` を実行する
+- **リロード**: アプリは symlink のリンク先を監視しない。`make herdr-mods` と `make herdr-watch` は、ビルド済みの mod を変更した後に mod の symlink を touch する。layout、theme、`keys.json` を編集した後は、アプリが再読み込みするように、`~/.config/herdr-app/` 内の対応する symlink に対して `touch -h` を実行する
 - **worktree**: `~/.config/herdr-app/` 内の symlink は main の作業ツリー内のビルドを指しているため、worktree で編集した mod はアプリで実行されない。worktree では、`make herdr-check` と、worktree のビルドに対する `herdr-app check` でチェックする
 - **アプリに同梱されている layout と mod**: アプリは起動するたびにこれらを置き換える。layout を変更するには、`herdr-app do layout.clone` で clone し、clone したものを `.config/herdr-app/` に移動して、元の場所に symlink を配置する。手動で作成したその symlink は、`make apply` で置き換えられる。mod を変更するには、`herdr-app do mod.clone` で clone し、clone したものを `herdr-app/mods/` に移動して、.js ファイルの拡張子を .ts に変更し、別の mod からコピーした `tsconfig.json` を配置する。`git add` と `make herdr-mods` を実行した後、`make apply` でビルド済みの mod をリンクする
 - **ラベル**: mod は Claude Code セッションの hc ターミナルのラベルを読み取り、セッションが報告する内容を表示する。`statusline.sh` は `cc.model`、`cc.effort`、`cc.ctx`、`cc.branch` を設定する。herdr-subagents プラグインは `cc.subagents`、`cc.session`、`cc.transcript` を設定する。herdr-priority スキルは `space.priority` を設定する。spawn-worktree-task スキルは、セッションが開始された space を `space.parent` に設定し、sidebar はその space の子として新しい space を表示する
