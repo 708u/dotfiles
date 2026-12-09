@@ -4,6 +4,10 @@ import type { Props } from "gpui-shell";
 import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list } from "gpui-base";
 import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props } from "herdr";
 import type { ExecResult, FolderWatch } from "herdr";
+import { countLines, diffRows, displayColumns } from "./diff.js";
+import type { DiffRow } from "./diff.js";
+import { addNumstat, changedFile } from "./status.js";
+import type { ChangedFile, DiffStat } from "./status.js";
 
 interface Scan {
   task: Task;
@@ -35,24 +39,6 @@ interface ChangesContext {
   watchAt?: number;
   pollAt?: number;
   lastStatus?: number;
-}
-
-interface DiffRow {
-  kind: string;
-  number?: number;
-  text: string;
-}
-
-interface DiffStat {
-  add: number;
-  del: number;
-  binary?: boolean;
-}
-
-interface ChangedFile extends DiffStat {
-  path: string;
-  status: string;
-  fresh: boolean;
 }
 
 type Colors = Record<string, Color>;
@@ -111,37 +97,9 @@ const key = () => JSON.stringify(location());
 // Reads write nothing under .git (no index refresh or lock, no fsmonitor cookie):
 // the folder watch would see it, and every refresh would start the next one.
 const READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
-const countLines = (text: string) => text ? text.split("\n").length - Number(text.endsWith("\n")) : 0;
-const wideGlyph = /[\p{Ideographic}\p{Emoji_Presentation}\p{Extended_Pictographic}\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\ufe10-\ufe19\ufe30-\ufe6f\uff01-\uff60\uffe0-\uffe6]/gu;
-
-// Keep room for spacing marks and give wide glyphs at least two columns.
-function displayColumns(text: string) {
-  let columns = text.length;
-  for (const glyph of text.match(wideGlyph) ?? []) {
-    if (glyph.length === 1) columns++;
-  }
-  return columns;
-}
 
 // The diff was laid out for 11px text: 20px rows, 7px characters.
 const rowHeight = (size: number) => Math.ceil(size * 1.8), charWidth = (size: number) => size * 0.64;
-
-// Text draws a tab as nothing: pad each to the next 4-column stop.
-const untab = (text: string) => text.replace(/[^\t]*\t/g, (s) => s.slice(0, -1).padEnd((s.length - 1) - (s.length - 1) % 4 + 4));
-
-// Numbers each diff line once, so a frame only draws the rows on screen.
-function diffRows(lines: string[]): DiffRow[] {
-  let old = 0, next = 0;
-  return lines.map((line) => {
-    const match = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line);
-    if (match) { old = +match[1]; next = +match[2]; return { kind: "@", text: line }; }
-    const kind = line[0];
-    if (kind === "-") return { kind, number: old++, text: untab(line.slice(1)) || " " };
-    if (kind === "+") return { kind, number: next++, text: untab(line.slice(1)) || " " };
-    if (kind === " ") { old++; return { kind, number: next++, text: untab(line.slice(1)) || " " }; }
-    return { kind: "", text: line };
-  });
-}
 
 export default class Changes extends View {
   declare files: ChangedFile[];
@@ -271,21 +229,9 @@ export default class Changes extends View {
         const results = !tracked ? [] : hasHead ? [await git(["diff", "HEAD", "--numstat", "-z", "--no-renames"])] : [await git(["diff", "--cached", "--numstat", "-z", "--no-renames"]), await git(["diff", "--numstat", "-z", "--no-renames"])];
         for (const result of results) {
           if (result.code !== 0) throw new Error(result.stderr);
-          for (const entry of result.stdout.split("\0")) {
-            const [a, d, ...parts] = entry.split("\t");
-            if (!parts.length) continue;
-            const path = parts.join("\t"), old = stats[path] ?? { add: 0, del: 0 };
-            stats[path] = { add: old.add + (Number(a) || 0), del: old.del + (Number(d) || 0), binary: a === "-" };
-          }
+          addNumstat(stats, result.stdout);
         }
-        const files: ChangedFile[] = [];
-        for (const entry of shown) {
-          const xy = entry.slice(0, 2), path = entry.slice(3), fresh = xy === "??";
-          const conflict = xy.includes("U") || xy === "AA" || xy === "DD";
-          const s = conflict ? "U" : xy.includes("D") ? "D" : fresh || xy.includes("A") ? "A" : "M";
-          const stat = stats[path] ?? { add: 0, del: 0 };
-          files.push({ path, status: s, fresh, ...stat });
-        }
+        const files: ChangedFile[] = shown.map(entry => changedFile(entry, stats));
         if (!this.current(context)) return;
         this.root = root; this.on = on; this.hasHead = hasHead; this.files = files; this.limited = entries.length > 1000; this.error = null;
         if (this.open && !files.some((f) => f.path === this.open)) { this.open = null; this.setLines([]); }
