@@ -462,7 +462,8 @@ export class SpaceList {
         .cursor_pointer().hover(s => s.bg(collapsed ? t.hover : t.selected))
         .on_click((_e, cx) => {
           if (collapsed && login) { run("app.settings", { section: "machines" }); return; }
-          folded ? this.folded.delete(m) : this.folded.add(m);
+          if (folded) this.folded.delete(m);
+          else this.folded.add(m);
           this.save("machines.folded", [...this.folded]);
           cx.notify();
         })
@@ -616,7 +617,7 @@ export class SpaceList {
 
   rows(t: Theme, collapsed: boolean, sp: SpaceInfo[]): Element[] {
     const ms = machines();
-    const colors = { ...(shared("space.colors") as Record<string, string> ?? {}) };
+    const colors = { ...(shared("space.colors") as Record<string, string>) };
     let changed = false;
     // Absent spaces can be on a machine whose layout has not loaded yet.
     if (sp.length && this.machinesLoaded && ms.length && ms.every(m => m.layout === "ready")

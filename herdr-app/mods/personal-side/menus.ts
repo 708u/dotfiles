@@ -115,7 +115,7 @@ export class SidebarMenu {
 
   chooseColor(token: string) {
     const id = this.options.space;
-    if (spaces().some(s => s.id === id)) setShared("space.colors", { ...(shared("space.colors") as Record<string, string> ?? {}), [id]: token });
+    if (spaces().some(s => s.id === id)) setShared("space.colors", { ...(shared("space.colors") as Record<string, string>), [id]: token });
     closeOverlay(props().overlay);
   }
 

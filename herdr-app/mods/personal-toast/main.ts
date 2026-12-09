@@ -7,7 +7,7 @@
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { props, closeOverlay, run, theme, window, exec, checking } from "herdr";
-import type { AsyncContext, Color, Context, Element } from "gpui-kit";
+import type { AsyncContext, Color, Element } from "gpui-kit";
 import type { Props } from "gpui-shell";
 import type { notify } from "herdr";
 import { loginMachine } from "./login.js";
@@ -54,7 +54,7 @@ export default class Toast extends View {
     });
   }
 
-  render(cx: Context) {
+  render() {
     const t = theme() as Record<string, Color>;
     const p: ToastProps = props() ?? {};
     const machine = loginMachine(p.body);

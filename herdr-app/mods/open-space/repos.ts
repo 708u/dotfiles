@@ -10,6 +10,7 @@ export type Row =
 export const basename = (p: string) => p.replace(/\/+$/, "").split("/").pop() || p;
 
 // CSI and OSC sequences, and the other ESC sequences.
+// oxlint-disable-next-line no-control-regex
 const CONTROL = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
 
 // Reads the list script's output: a "#<tab><root>" line, then "<path><tab><name>" per repository.

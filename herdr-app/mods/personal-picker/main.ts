@@ -8,7 +8,7 @@
 import { View, div, svg } from "gpui-kit";
 import type { AsyncContext, Color, Context, Element, FocusHandle } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { agents, spaces, terminals, panes, run, hc, theme, settings, props, closeOverlay, openOverlay, shared, setShared } from "herdr";
+import { agents, spaces, terminals, panes, run, hc, theme, settings, props, closeOverlay, shared, setShared } from "herdr";
 import type { AgentInfo, SpaceInfo, Status, TabInfo } from "herdr";
 import type { Props } from "gpui-shell";
 import { filterTerms, matchesTerms } from "./filter.js";

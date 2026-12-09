@@ -172,7 +172,7 @@ export class UsageList {
         .on_size_change(({ width }) => { this.width = Math.round(width / (settings().zoom as number)); })
         .on_hover((hovered, cx) => this.hover(hovered, cx))
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => this.load(cx, true))
-        .children(this.accounts.map((account, i) => h_flex().gap(6).items_center()
+        .children(this.accounts.map((account) => h_flex().gap(6).items_center()
           .child(div().flex_1().min_w(0).truncate().text_color(account.failed ? t.blocked : t.muted)
             .child(account.profile?.email?.replace(/@.*/, "") ?? account.label))
           .children(account.limits.map((limit, j) => this.column(t, limit, widths[j])))
