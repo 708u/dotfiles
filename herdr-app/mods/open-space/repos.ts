@@ -9,14 +9,17 @@ export type Row =
 
 export const basename = (p: string) => p.replace(/\/+$/, "").split("/").pop() || p;
 
+// CSI and OSC sequences, and the other ESC sequences.
+const CONTROL = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])/g;
+
 // Reads the list script's output: a "#<tab><root>" line, then "<path><tab><name>" per repository.
 export function parseRepoList(stdout: string): { root: string | null; repos: Repo[] } {
   let root: string | null = null;
   const repos: Repo[] = [];
   for (const line of stdout.split("\n")) {
-    const [a, b] = line.split("\t");
+    // A remote shell can print terminal control sequences, even in front of the root line.
+    const [a, b] = line.replace(CONTROL, "").replace(/\r$/, "").split("\t");
     if (a === "#") root = b;
-    // A remote shell can print terminal control sequences; keep only path lines.
     else if (a?.startsWith("/") && b) repos.push({ path: a, name: b });
   }
   return { root, repos };

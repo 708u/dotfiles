@@ -25,8 +25,13 @@ describe("parseRepoList", () => {
   });
 
   test("skips lines that are not absolute paths with a name", () => {
-    const out = "#\t/h/ghq\n\x1b[?2004h/h/ghq/x/o/a\tx/o/a\n/h/ghq/x/o/b\n\n/h/ghq/x/o/c\tx/o/c";
+    const out = "#\t/h/ghq\nx/o/a\tx/o/a\n/h/ghq/x/o/b\n\n/h/ghq/x/o/c\tx/o/c";
     expect(parseRepoList(out)).toEqual({ root: "/h/ghq", repos: [{ path: "/h/ghq/x/o/c", name: "x/o/c" }] });
+  });
+
+  test("reads lines that a remote shell put control sequences and carriage returns in", () => {
+    const out = "\x1b]0;title\x07\x1b[?2004h#\t/h/ghq\r\n\x1b[?2004l/h/ghq/x/o/a\tx/o/a\r\n";
+    expect(parseRepoList(out)).toEqual({ root: "/h/ghq", repos: [{ path: "/h/ghq/x/o/a", name: "x/o/a" }] });
   });
 });
 
