@@ -1,46 +1,18 @@
 import { View, div, svg, image } from "gpui-kit";
 import { Button, h_flex, Scrollbar, ScrollHandle } from "gpui-base";
 import { spaces, panes, checking, run, openOverlay, theme, window, shared, setShared, layout, settings, nextCommand } from "herdr";
-import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
+import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
 import { runAction } from "./actions.js";
+import { findNode } from "./layout-node.js";
+import { label } from "./label.js";
+import { inkOn, mix } from "./color.js";
 import type { AsyncContext, Color, Context, Element, ScrollWheelEvent } from "gpui-kit";
 import type { Props } from "gpui-shell";
-import type { PaneInfo, SpaceInfo, TabInfo } from "herdr";
-import type { LayoutNode } from "./sidebar.js";
+import type { SpaceInfo, TabInfo } from "herdr";
+import type { LayoutNode } from "./layout-node.js";
 
 
-// Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
-const clean = (s: string) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
 const TAB_HEIGHT = 35;
-
-// A tab Herdr named (unnamed, or after its program) follows its agent's live
-// title, as the agents list does; a name the person gave stays.
-function label(tab: TabInfo, lead: PaneInfo) {
-  const prog = lead?.program?.name;
-  const base = tab.named ? tab.name : prog ?? "Terminal";
-  if (!lead?.program?.agent) return base;
-  const live = clean(lead.title);
-  // clean() would strip a path's leading ~ or /: test the title with only its status glyph gone.
-  const path = /^[~/]|^[A-Za-z]:\\/.test((lead.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
-  const telling = live && live !== lead.terminal && live !== prog && !path && !live.includes("@") && live.toLowerCase() !== lead.program.key;
-  return (tab.name === prog || !tab.named) && telling ? live : base;
-}
-
-// Black or white text, whichever reads better on a program's background.
-function inkOn(hex: string) {
-  const lin = (v: number) => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-  const [r, g, b] = [1, 3, 5].map(i => lin(parseInt(hex.slice(i, i + 2), 16)));
-  const light = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  return (light + 0.05) / 0.05 >= 1.05 / (light + 0.05) ? "#000000" : "#ffffff";
-}
-
-function mix(background: string, foreground: string, weight: number) {
-  return "#" + [1, 3, 5].map(i => {
-    const base = parseInt(background.slice(i, i + 2), 16);
-    const ink = parseInt(foreground.slice(i, i + 2), 16);
-    return Math.round(base + (ink - base) * weight).toString(16).padStart(2, "0");
-  }).join("") as Color;
-}
 
 function shownPanel(panel: LayoutNode, body: LayoutNode) {
   return panel && !panel.hidden ? body?.active ?? null : null;

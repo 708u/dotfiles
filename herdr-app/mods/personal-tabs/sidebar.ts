@@ -1,13 +1,6 @@
 import { layout, layoutOptions, run, setShared, shared, window } from "herdr";
-
-export interface LayoutNode {
-  id?: string;
-  hidden?: boolean;
-  size?: { px?: number; weight?: number };
-  children?: LayoutNode[];
-  active?: string;
-  traffic_lights?: [number, number];
-}
+import { findNode } from "./layout-node.js";
+import type { LayoutNode } from "./layout-node.js";
 
 export const SIDEBAR = { id: "sidebar" };
 // Room for 40 columns of the UI font (a column is half a CJK
@@ -34,15 +27,6 @@ export function rememberWidth(root: LayoutNode, sidebar: LayoutNode) {
     shared("sidebar.width"),
   ].find(expanded);
   if (inherited !== undefined) setShared(key, inherited);
-}
-
-export function findNode(node: LayoutNode, id: string): LayoutNode {
-  if (node?.id === id) return node;
-  for (const child of node?.children ?? []) {
-    const found: LayoutNode = findNode(child, id);
-    if (found) return found;
-  }
-  return null;
 }
 
 export function toggleSidebar() {

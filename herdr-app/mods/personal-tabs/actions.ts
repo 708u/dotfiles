@@ -1,5 +1,6 @@
 import { run, exec, hc, focused, panes, spaces, terminals, shared, notify, checking } from "herdr";
 import type { SpaceInfo } from "herdr";
+import { address, localSpaceId, machineOf } from "./address.js";
 
 interface Target {
   pane: string | null;
@@ -16,9 +17,6 @@ interface SplitResult {
 
 const ASCII_SOURCE = "com.google.inputmethod.Japanese.Roman";
 const PRIORITIES = ["P1", "P2", "P3"];
-
-const address = (terminal: string, machine: string | null) =>
-  machine && !terminal.startsWith(machine + "/") ? machine + "/" + terminal : terminal;
 
 // The focused pane, or a given one ("<command>:<pane or terminal>") so tests that make panes stay in a test space.
 function target(pane?: string): Target {
@@ -91,10 +89,9 @@ async function setPriority(t: Target, value: string | null) {
   const targets = new Set(panes().filter((p) => p.terminal && tabs.has(p.tab)).map((p) => address(p.terminal, s.machine)));
   // Terminals without a pane (an agent's helpers) carry the space in their label, by its id on that machine.
   const machine = s.machine ?? null;
-  const local = machine && s.id.startsWith(machine + "/") ? s.id.slice(machine.length + 1) : s.id;
+  const local = localSpaceId(s.id, machine);
   for (const k of terminals()) {
-    const on = k.address.includes("/") ? k.address.split("/")[0] : null;
-    if (on === machine && k.labels?.["herdr.space"] === local) targets.add(k.address);
+    if (machineOf(k.address) === machine && k.labels?.["herdr.space"] === local) targets.add(k.address);
   }
   for (const a of targets) {
     const r = await hc(["label", a, "space.priority=" + (value ?? "")]);
