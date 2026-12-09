@@ -198,7 +198,7 @@ export default class Picker extends View {
     // One continuous strip: each row (and the group title before it) at a fixed
     // y. Scrolling moves the strip only as far as it takes to keep the selected
     // row in view, so the arrows can't run the selection off the list.
-    const H = { head: 29, earlier: 35, new: 36, ctx: 32, space: 32 };
+    const H = { head: 31, earlier: 35, new: 36, ctx: 32, space: 32 };
     const tops: number[] = [];
     let y = 0;
     rows.forEach((r) => { tops.push(y); y += H[r.kind] ?? 32; });
@@ -207,7 +207,7 @@ export default class Picker extends View {
     // keeps that height and typing doesn't resize the dialog.
     const tallest = this.rows("", true).reduce((sum, r) => sum + (H[r.kind] ?? 32), 0);
     const height = Math.min(LIST_MAX, this.listHeight ?? LIST_MAX);
-    const fixed = total > height;
+    const overflows = total > height;
     const maxScroll = Math.max(0, total - height);
     this.scroll = Math.max(0, Math.min(this.scroll, maxScroll));
     const si = rows.indexOf(sel);
@@ -215,11 +215,11 @@ export default class Picker extends View {
       if (tops[si] < this.scroll) this.scroll = tops[si];
       if (tops[si] + (H[sel.kind] ?? 32) > this.scroll + height) this.scroll = tops[si] + (H[sel.kind] ?? 32) - height;
     }
+    // Rows are always placed at their H offsets, even when they all fit, so a filter that makes the
+    // list overflow or fit again doesn't move them by the difference between H and their content.
     const place = (el: Element, i: number) =>
-      fixed
-        ? el.absolute().left(0).right(0).top(tops[i] - this.scroll).bottom(height - (tops[i] + (H[rows[i].kind] ?? 32) - this.scroll))
-        : el;
-    const visible = (i: number) => !fixed || (tops[i] + (H[rows[i].kind] ?? 32) > this.scroll && tops[i] < this.scroll + height);
+      el.absolute().left(0).right(0).top(tops[i] - this.scroll).bottom(height - (tops[i] + (H[rows[i].kind] ?? 32) - this.scroll));
+    const visible = (i: number) => tops[i] + (H[rows[i].kind] ?? 32) > this.scroll && tops[i] < this.scroll + height;
 
     const row = (r: Row): Element => {
       if (r.kind === "head") {
@@ -331,8 +331,9 @@ export default class Picker extends View {
           .h(Math.min(LIST_MAX, tallest))
           .min_h(0)
           .mb(6)
-          .when(fixed, (el) =>
-            el.overflow_hidden().on_scroll_wheel((e, cx) => {
+          .overflow_hidden()
+          .when(overflows, (el) =>
+            el.on_scroll_wheel((e, cx) => {
               this.scroll = Math.max(0, Math.min(this.scroll - e.delta.y, maxScroll));
               // The selection follows the wheel, so the next frame doesn't scroll back to it.
               while (this.at < pickable.length - 1 && tops[rows.indexOf(pickable[this.at])] < this.scroll) this.at++;
