@@ -19,6 +19,9 @@ make apply UPGRADE_PACKAGES=1
 # Nix flake を更新
 make update
 
+# pull で herdr-app/mods/ が更新されたとき、アプリが読み込む mod を再ビルドする
+make herdr-mods
+
 # ビルドのみ（適用しない）
 darwin-rebuild build --flake .
 ```
