@@ -1,13 +1,20 @@
 import { div, svg } from "gpui-kit";
+import type { Context, FocusHandle } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { closeOverlay, exec, keys, machines, openOverlay, panes, props, run, setShared, shared, spaces, terminals, window } from "herdr";
+import type { SpaceInfo } from "herdr";
 import { coreMachines, DEFAULT_COLOR, PALETTE, markFill, place } from "./spaces.js";
+import type { CoreMachine } from "./spaces.js";
 import { PRIORITIES, PRIORITY_COLORS, setSpacePriority, spacePriority } from "./rows.js";
+import type { CoreTerminal, Priority, Theme } from "./rows.js";
 
-const PRIORITY_CHOICES = [...PRIORITIES, null];
+export interface SideProps { menu?: string; space?: string; part?: string }
+interface MenuItem { label: string; icon: string; hint?: string; checked?: boolean; separated?: boolean; action: () => void }
 
-export function formatShortcut(keys, mac) {
-  const labels = mac
+const PRIORITY_CHOICES: (Priority | null)[] = [...PRIORITIES, null];
+
+export function formatShortcut(keys: string, mac: boolean): string {
+  const labels: Record<string, string> = mac
     ? { control: "⌃", alt: "⌥", shift: "⇧", platform: "⌘", function: "Fn" }
     : { control: "Ctrl", alt: "Alt", shift: "⇧", platform: "Super", function: "Fn" };
   const modifier = new Map([
@@ -16,12 +23,12 @@ export function formatShortcut(keys, mac) {
     ["secondary", mac ? "platform" : "control"],
   ]);
   const keyLabels = new Map([...Object.entries(labels), ["escape", "Esc"], ["pageup", "Page Up"], ["pagedown", "Page Down"]]);
-  const lowerAscii = text => text.replace(/[A-Z]/g, letter => letter.toLowerCase());
+  const lowerAscii = (text: string) => text.replace(/[A-Z]/g, letter => letter.toLowerCase());
 
   return (keys ?? "").split(/\p{White_Space}+/u).filter(Boolean).map(stroke => {
     const parts = stroke.split("-");
-    const held = new Set();
-    let key;
+    const held = new Set<string>();
+    let key: string;
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i];
       const lower = lowerAscii(part);
@@ -53,12 +60,23 @@ export function formatShortcut(keys, mac) {
   }).join(", ");
 }
 
-export function icon(name, size) {
+export function icon(name: string, size: number) {
   return svg(`mods/workspace-chrome/${name}.svg`).size(size).flex_none();
 }
 
 export class SidebarMenu {
-  constructor(options, cx) {
+  declare options: SideProps;
+  declare at: number;
+  declare colors: boolean;
+  declare colorAt: number;
+  declare priorities: boolean;
+  declare priorityAt: number;
+  declare focus: FocusHandle;
+  declare scroll: ScrollHandle;
+  declare coreMachines: CoreMachine[];
+  declare git: "main" | "linked";
+
+  constructor(options: SideProps, cx: Context) {
     this.options = options;
     this.at = 0;
     this.colors = false;
@@ -91,7 +109,7 @@ export class SidebarMenu {
     });
   }
 
-  machines() {
+  machines(): MenuItem[] {
     const close = () => closeOverlay(props().overlay);
     const active = spaces().find(s => s.active)?.machine ?? null;
     const next = machinesFromSpaces();
@@ -113,14 +131,14 @@ export class SidebarMenu {
     ];
   }
 
-  spaceItems() {
+  spaceItems(): MenuItem[] {
     const { space: id } = this.options;
-    const command = (label, icon, name) => ({ label, icon, hint: formatShortcut(keys().find(b => b.section === "global"
+    const command = (label: string, icon: string, name: string): MenuItem => ({ label, icon, hint: formatShortcut(keys().find(b => b.section === "global"
       && (b.action === name || b.action === `${name}:${id}`))?.keys, window()?.platform === "macos"), action: () => {
       closeOverlay(props().overlay);
       run(name, { id });
     } });
-    const worktree = (label, action) => ({ label, icon: "git-branch", action: () => {
+    const worktree = (label: string, action: string): MenuItem => ({ label, icon: "git-branch", action: () => {
       closeOverlay(props().overlay);
       openOverlay({ mod: "worktree", kind: "dialog",
         ...(action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }),
@@ -137,18 +155,18 @@ export class SidebarMenu {
     ];
   }
 
-  chooseColor(token) {
+  chooseColor(token: string) {
     const id = this.options.space;
-    if (spaces().some(s => s.id === id)) setShared("space.colors", { ...(shared("space.colors") ?? {}), [id]: token });
+    if (spaces().some(s => s.id === id)) setShared("space.colors", { ...(shared("space.colors") as Record<string, string> ?? {}), [id]: token });
     closeOverlay(props().overlay);
   }
 
-  priority() {
+  priority(): Priority | null {
     const space = spaces().find(s => s.id === this.options.space);
-    return space ? spacePriority(space, panes(), terminals()) : null;
+    return space ? spacePriority(space, panes(), terminals() as CoreTerminal[]) : null;
   }
 
-  choosePriority(value, cx) {
+  choosePriority(value: Priority | null, cx: Context) {
     const space = spaces().find(s => s.id === this.options.space);
     const overlay = props().overlay;
     cx.spawn(async () => {
@@ -157,9 +175,9 @@ export class SidebarMenu {
     });
   }
 
-  render(t) {
+  render(t: Theme) {
     const menu = this.options.menu === "space" ? this.spaceItems() : this.machines();
-    const selected = shared("space.colors")?.[this.options.space] ?? DEFAULT_COLOR;
+    const selected = (shared("space.colors") as Record<string, string>)?.[this.options.space] ?? DEFAULT_COLOR;
     return v_flex().id("sheet-side-menu").track_focus(this.focus).w_full().min_h(0).p(5).bg(t.popover).text_size(12.8)
       .when(Boolean(this.scroll) && menu.length > 9, el => el.h(300).overflow_y_scrollbar().mode("hover").track_scroll(this.scroll))
       .on_key_down((e, cx) => {
@@ -230,7 +248,7 @@ export class SidebarMenu {
 }
 
 function machinesFromSpaces() {
-  const result = new Map([[null, null]]);
+  const result = new Map<string | null, SpaceInfo | null>([[null, null]]);
   for (const space of spaces()) {
     const name = space.machine ?? null;
     if (!result.get(name) || space.active) result.set(name, space);

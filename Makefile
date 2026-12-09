@@ -1,4 +1,4 @@
-.PHONY: apply bootstrap update
+.PHONY: apply bootstrap update herdr-deps herdr-mods herdr-check herdr-watch
 
 HOST ?= $(shell scutil --get LocalHostName)
 # DOTFILES_PRIVATE_FLAKE が設定されている場合、private input はその flake に置き換えられる
@@ -18,3 +18,19 @@ bootstrap:
 
 update:
 	nix flake update
+
+HERDR_BUN = cd .config/herdr-app && bun
+
+herdr-deps:
+	$(HERDR_BUN) install --frozen-lockfile
+
+# mod の .ts ファイルから、herdr-app が読み込む .js ファイルを生成する
+herdr-mods: herdr-deps
+	$(HERDR_BUN) mods.ts build
+
+herdr-check: herdr-deps
+	$(HERDR_BUN) mods.ts check
+
+# 作業中の編集内容がアプリに反映されるよう、mod の .ts ファイルが保存されるたびに .js ファイルを再生成する
+herdr-watch: herdr-deps
+	$(HERDR_BUN) mods.ts watch

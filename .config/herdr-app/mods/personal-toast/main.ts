@@ -7,19 +7,27 @@
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { props, closeOverlay, run, theme, window, exec, checking } from "herdr";
+import type { AsyncContext, Color, Context, Element } from "gpui-kit";
+import type { Props } from "gpui-shell";
+import type { notify } from "herdr";
+
+type ToastProps = Parameters<typeof notify>[0] & {
+  overlay?: string;
+  fitHeight?: boolean;
+};
 
 // NOTE: CFBundleIdentifier in Herdr.app's Info.plist.
 const BUNDLE_ID = "dev.herdr.app";
-const quote = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
+const quote = (s: unknown) => `'${String(s).replace(/'/g, "'\\''")}'`;
 
 // The click handler runs from launchd's minimal PATH, so it needs herdr-app's full path.
-let herdrApp = null;
+let herdrApp: string = null;
 async function herdrAppPath() {
   if (!herdrApp) herdrApp = (await exec("sh", ["-c", "command -v herdr-app"])).stdout.trim() || "herdr-app";
   return herdrApp;
 }
 
-async function systemNotify(p) {
+async function systemNotify(p: ToastProps) {
   const title = p.body ? p.title ?? "Herdr" : "Herdr";
   // terminal-notifier reads a message starting with "[" as something else unless escaped.
   const message = String(p.body || p.title || "").replace(/^\[/, "\\[");
@@ -35,8 +43,10 @@ async function systemNotify(p) {
 const DOT = { error: "blocked", warning: "working", success: "done", info: "accent" };
 
 export default class Toast extends View {
-  init(_props, cx) {
-    const p = props() ?? {};
+  declare copied: boolean;
+
+  init(_props: Props, cx: AsyncContext) {
+    const p: ToastProps = props() ?? {};
     const w = window();
     if (checking() || !w || w.active) return;
     // Keep the toast drawn until macOS has it, so a failure still shows something.
@@ -50,12 +60,12 @@ export default class Toast extends View {
     });
   }
 
-  render(cx) {
-    const t = theme();
-    const p = props() ?? {};
+  render(cx: Context) {
+    const t = theme() as Record<string, Color>;
+    const p: ToastProps = props() ?? {};
     const login = /^([a-z0-9][a-z0-9_.-]{0,31}) needs login; run hc machine login \1$/.exec(p.body ?? "");
     const command = login ? `hc machine login ${login[1]}` : null;
-    const text = (value) => p.fitHeight
+    const text = (value: string | Element) => p.fitHeight
       ? div().child(value)
       : div().truncate().child(typeof value === "string" ? value.split("\n", 1)[0] : value);
     return h_flex()

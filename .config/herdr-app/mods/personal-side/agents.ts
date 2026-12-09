@@ -1,32 +1,43 @@
 import { div, image, svg } from "gpui-kit";
+import type { ClickEvent, Color, Context } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, hc, run, shared, setAgentOrder, window, layoutOptions } from "herdr";
+import type { AgentInfo, PaneInfo, Program, Status, TabInfo } from "herdr";
 import { claudeDetail, isClaude } from "./rows.js";
+import type { CoreTerminal, Theme } from "./rows.js";
 
-const rank = { blocked: 4, done: 3, working: 2, idle: 1 };
-const urgency = status => rank[status] ?? 0;
-const sections = { blocked: "Needs you", done: "Done", working: "Working", idle: "Idle" };
+interface AgentLabel { label: string; detail: string | null; key: string }
+interface TitleSource { title: string; program?: Program; terminal?: string | null; address?: string }
+interface PinRequest { pinned: boolean; accepted: boolean; visible: boolean }
+interface StatusChange { s?: string; status?: string; at: number }
+interface Helper { terminal: CoreTerminal; status: string; lines: string[] }
+interface Ranked { agent: AgentInfo; state: string }
+interface AgentGroup { id: string; label: string; members: Ranked[]; state?: string | null }
+
+const rank: Record<string, number> = { blocked: 4, done: 3, working: 2, idle: 1 };
+const urgency = (status: string) => rank[status] ?? 0;
+const sections: Record<string, string> = { blocked: "Needs you", done: "Done", working: "Working", idle: "Idle" };
 export const groupedBySpace = () => shared("agents.sort") === "grouped";
 
 // Keep the same title rules as the shipped Agents list.
-const clean = s => (s ?? "").replace(/^(?:\[ [!.] \] |[✋⏳]\uFE0F?(?=\s)|(?!(?:\p{Emoji}\uFE0F|[#*]\u20E3))[^\p{L}\p{N}\p{Ps}\p{Pi}\p{Emoji_Presentation}])+/u, "").trim();
+const clean = (s: string) => (s ?? "").replace(/^(?:\[ [!.] \] |[✋⏳]\uFE0F?(?=\s)|(?!(?:\p{Emoji}\uFE0F|[#*]\u20E3))[^\p{L}\p{N}\p{Ps}\p{Pi}\p{Emoji_Presentation}])+/u, "").trim();
 
-function labelsFor(list) {
-  const leads = new Map();
+function labelsFor(list: AgentInfo[]) {
+  const leads = new Map<string, PaneInfo>();
   for (const pane of panes()) {
     if (!pane.terminal) continue;
     const lead = leads.get(pane.tab);
     if (!lead || (!lead.program?.agent && (pane.program?.agent || (!lead.focused && pane.focused)))) leads.set(pane.tab, pane);
   }
-  const tabs = new Map(spaces().flatMap(s => s.tabs).map(tab => [tab.id, tab]));
-  const counts = new Map();
+  const tabs = new Map<string, TabInfo>(spaces().flatMap(s => s.tabs).map(tab => [tab.id, tab]));
+  const counts = new Map<string, number>();
   for (const a of list) counts.set(a.tab, (counts.get(a.tab) ?? 0) + 1);
-  const labels = new Map();
-  const seen = new Map();
+  const labels = new Map<string, AgentLabel>();
+  const seen = new Map<string, number>();
   for (const a of list) {
     const tab = tabs.get(a.tab);
     const many = counts.get(a.tab) > 1;
-    const lead = many ? a : leads.get(a.tab);
+    const lead: TitleSource = many ? a : leads.get(a.tab);
     const program = lead?.program?.name;
     const live = clean(lead?.title);
     const path = /^[~/]|^[A-Za-z]:\\/.test((lead?.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
@@ -43,7 +54,7 @@ function labelsFor(list) {
   return labels;
 }
 
-function age(ms) {
+function age(ms: number) {
   const minutes = Math.floor(ms / 60000);
   if (minutes < 1) return "<1m";
   if (minutes < 60) return `${minutes}m`;
@@ -51,16 +62,16 @@ function age(ms) {
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
 }
 
-function appIcon(program, size, t) {
+function appIcon(program: Program, size: number, t: Theme) {
   if (!program?.icon) return null;
   return program.tint
     ? svg(program.icon).size(size).flex_none().text_color(t.foreground)
     : image(program.icon).size(size).flex_none();
 }
 
-function mark(t, status, compact = false) {
+function mark(t: Theme, status: string, compact = false) {
   if (status === "blocked") return h_flex().h(18).px(compact ? 4 : 6).flex_none().items_center().justify_center().rounded(5)
-    .bg(t.blocked + "26").text_color(t.blocked).text_size(10.5).font_semibold().child(compact ? "!" : "Needs you");
+    .bg(t.blocked + "26" as Color).text_color(t.blocked).text_size(10.5).font_semibold().child(compact ? "!" : "Needs you");
   const slot = h_flex().w(14).flex_none().items_center().justify_center();
   if (status === "working") return slot.child(div().text_size(13).text_color(t.working).frames(["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"], 80));
   const dot = div().size(7).rounded_full();
@@ -70,37 +81,46 @@ function mark(t, status, compact = false) {
 
 // Agent address -> helpers folded (true) or shown (false), as the person last chose. Read fresh
 // each time: several copies of this mod share the store, and none may write over another's click.
-function helperChoices() {
+function helperChoices(): Record<string, boolean> {
   try {
-    const value = JSON.parse(localStorage.getItem("helpers.folded") ?? "{}");
+    const value = JSON.parse(localStorage.getItem("helpers.folded") ?? "{}") as Record<string, boolean>;
     return value && typeof value === "object" && !Array.isArray(value) ? value : {};
   } catch { return {}; }
 }
-const saveHelperChoices = choices => localStorage.setItem("helpers.folded", JSON.stringify(choices));
+const saveHelperChoices = (choices: Record<string, boolean>) => localStorage.setItem("helpers.folded", JSON.stringify(choices));
 
 export class AgentList {
-  constructor(cx, persist) {
+  declare persist: boolean;
+  declare idleOpen: boolean;
+  declare folded: Set<string>;
+  declare pendingPins: Map<string, PinRequest>;
+  declare writingPins: Set<string>;
+  declare restoringPins: Set<string>;
+  declare changed: Record<string, StatusChange>;
+  declare hovered: string | null;
+
+  constructor(cx: Context, persist: boolean) {
     this.persist = persist;
     this.idleOpen = localStorage.getItem("idle.open") === "true";
     this.folded = new Set();
     this.pendingPins = new Map();
     this.writingPins = new Set();
     this.restoringPins = new Set();
-    try { this.changed = JSON.parse(localStorage.getItem("agents.changed") ?? "{}"); }
+    try { this.changed = JSON.parse(localStorage.getItem("agents.changed") ?? "{}") as Record<string, StatusChange>; }
     catch { this.changed = {}; }
     if (!this.changed || typeof this.changed !== "object" || Array.isArray(this.changed)) this.changed = {};
 
     if (persist) cx.timer.every(30000, cx => { if (window()?.visible && agents().length) cx.notify(); });
   }
 
-  restorePins(all) {
+  restorePins(all: CoreTerminal[]) {
     const stored = localStorage.getItem("agents.pendingPins");
     if (!stored) return;
-    let pins;
-    try { pins = JSON.parse(stored); } catch { return; }
+    let pins: unknown[];
+    try { pins = JSON.parse(stored) as unknown[]; } catch { return; }
     if (!Array.isArray(pins) || !pins.length) return;
 
-    const live = new Map(all.filter(terminal => terminal.state === "live").map(terminal => [terminal.address, terminal]));
+    const live = new Map<string, CoreTerminal>(all.filter(terminal => terminal.state === "live").map(terminal => [terminal.address, terminal]));
     // The core's label is the confirmation, even if the write was sent earlier.
     const pending = pins.filter(address => {
       if (typeof address !== "string" || !address) return false;
@@ -118,12 +138,12 @@ export class AgentList {
     if (pending.length !== pins.length) localStorage.setItem("agents.pendingPins", JSON.stringify(pending));
   }
 
-  togglePin(agent, cx) {
+  togglePin(agent: AgentInfo, cx: Context) {
     const request = this.pendingPins.get(agent.address);
     this.writePin(agent.address, !(request?.visible ? request.pinned : agent.pinned), cx);
   }
 
-  writePin(address, pinned, cx) {
+  writePin(address: string, pinned: boolean, cx: Context) {
     const request = { pinned, accepted: false, visible: true };
     this.pendingPins.set(address, request);
     this.hovered = null;
@@ -160,7 +180,7 @@ export class AgentList {
     });
   }
 
-  track(list, now) {
+  track(list: AgentInfo[], now: number) {
     let dirty = false;
     for (const a of list) {
       const status = a.status === "done" ? "idle" : a.status;
@@ -185,8 +205,8 @@ export class AgentList {
     if (this.persist) localStorage.setItem("agents.changed", JSON.stringify(this.changed));
   }
 
-  row(t, a, { label, detail }, members, now, byPriority, folded, forced, labels) {
-    const toggle = (_e, cx) => {
+  row(t: Theme, a: AgentInfo, { label, detail }: AgentLabel, members: Helper[], now: number, byPriority: boolean, folded: boolean, forced: boolean, labels: Record<string, string>) {
+    const toggle = (_e: ClickEvent, cx: Context) => {
       cx.stop_propagation();
       saveHelperChoices({ ...helperChoices(), [a.address]: !folded });
       cx.notify();
@@ -196,7 +216,7 @@ export class AgentList {
     const pic = appIcon(a.program, 15, t);
     const full = byPriority || a.pinned;
     const title = full ? a.space_name || label : detail ?? (/^\d+$/.test(label) ? a.program?.name || label : label);
-    const helperStatus = members.reduce((top, kid) => urgency(kid.status) > urgency(top) ? kid.status : top, null);
+    const helperStatus = members.reduce<string>((top, kid) => urgency(kid.status) > urgency(top) ? kid.status : top, null);
     // Claude Code's statusline and hooks put these on its terminal's labels.
     const info = isClaude(a) ? claudeDetail(t, labels ?? {}) : null;
     return v_flex().id(`agent-${a.address}`).px(8).rounded(7).flex_none()
@@ -238,7 +258,7 @@ export class AgentList {
       .when(Boolean(info), el => el.child(info.mt(-6).mb(5).when(Boolean(pic), line => line.pl(22)).text_size(11)));
   }
 
-  subRow(t, parent, { terminal: k, status, lines }, shown, listed, byPriority) {
+  subRow(t: Theme, parent: string, { terminal: k, status, lines }: Helper, shown: string, listed: Map<string, Status>, byPriority: boolean) {
     const pic = appIcon(k.program, 14, t);
     return h_flex().id(`helper-${parent}-${k.address}`).h(26).pl(28).pr(8).rounded(7).flex_none().items_center()
       .when(k.address === shown, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).cursor_pointer()
@@ -251,8 +271,8 @@ export class AgentList {
       .child(mark(t, status, byPriority));
   }
 
-  rows(t, rail) {
-    const all = terminals();
+  rows(t: Theme, rail: boolean) {
+    const all = terminals() as CoreTerminal[];
     if (this.persist) this.restorePins(all);
     const list = agents().map(agent => {
       const request = this.pendingPins.get(agent.address);
@@ -263,14 +283,14 @@ export class AgentList {
       }
       return { ...agent, pinned: request.pinned };
     });
-    const listed = new Map(list.map(a => [a.address, a.status]));
-    const families = new Map();
+    const listed = new Map<string, Status>(list.map(a => [a.address, a.status]));
+    const families = new Map<string, CoreTerminal[]>();
     for (const k of all) {
       if (!k.parent || k.state !== "live") continue;
       if (!families.has(k.parent)) families.set(k.parent, []);
       families.get(k.parent).push(k);
     }
-    const tree = (parent, lead = []) => {
+    const tree = (parent: string, lead: string[] = []): Helper[] => {
       const members = families.get(parent) ?? [];
       return members.flatMap((k, i) => {
         const last = i === members.length - 1;
@@ -278,9 +298,9 @@ export class AgentList {
         return [{ terminal: k, status, lines: [...lead, last ? "└" : "├"] }, ...tree(k.address, [...lead, last ? "" : "│"])];
       });
     };
-    const helpers = new Map(list.map(a => [a.address, tree(a.address)]));
+    const helpers = new Map<string, Helper[]>(list.map(a => [a.address, tree(a.address)]));
     const nested = new Set([...helpers.values()].flatMap(ks => ks.map(k => k.terminal.address)));
-    const status = a => [a.status, ...helpers.get(a.address).map(k => k.status === "done" ? "idle" : k.status)]
+    const status = (a: AgentInfo) => [a.status, ...helpers.get(a.address).map(k => k.status === "done" ? "idle" : k.status)]
       .reduce((top, next) => urgency(next) > urgency(top) ? next : top, null);
     const now = Date.now();
     this.track(list, now);
@@ -302,9 +322,9 @@ export class AgentList {
       .child(mark(t, a.status, true))));
 
     const titles = labelsFor(ordered.map(({ agent }) => agent));
-    const labels = new Map(all.map(k => [k.address, k.labels]));
+    const labels = new Map<string, Record<string, string>>(all.map(k => [k.address, k.labels]));
     const shown = focused()?.agent;
-    const groups = pinned.length ? [{ id: "pinned", label: "Pinned", members: pinned }] : [];
+    const groups: AgentGroup[] = pinned.length ? [{ id: "pinned", label: "Pinned", members: pinned }] : [];
     for (const item of rest) {
       const { agent, state } = item;
       const section = state ?? "idle";
@@ -315,7 +335,7 @@ export class AgentList {
     return groups.flatMap(({ id, label, members, state }) => {
       const idle = state === "idle";
       const open = idle ? this.idleOpen : !this.folded.has(id);
-      const top = members.reduce((top, { agent }) => urgency(agent.status) > urgency(top) ? agent.status : top, null);
+      const top = members.reduce<string>((top, { agent }) => urgency(agent.status) > urgency(top) ? agent.status : top, null);
       const header = h_flex().id(`agent-section-${id}`).mt(4).h(26).px(8).gap(7).flex_none().items_center().text_size(11.5)
         .text_color(idle ? t.muted : t[state] ?? t.dim).child(div().font_medium().truncate().child(label))
         .when(byPriority || !open, el => el.child(div().text_color(t.dim).child(String(members.length))))

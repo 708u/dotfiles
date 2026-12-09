@@ -1,9 +1,17 @@
 import { div, image, svg } from "gpui-kit";
+import type { Color, Context, Task } from "gpui-kit";
 import { Popup, h_flex, v_flex } from "gpui-base";
 import { checking, exec, home, readTextFile, run, settings, window } from "herdr";
+import type { Theme } from "./rows.js";
+
+interface Account { label: string; dir: string | null }
+interface Limit { key: string; label: string; short: string; pct: number | null; reset: number | null }
+interface Profile { email: string | null; plan: string | null }
+interface OAuthAccount { email?: string | null; type?: string | null }
+interface AccountState extends Account { limits: Limit[]; failed: boolean; profile: Profile | null }
 
 // Each Claude Code account is a CLAUDE_CONFIG_DIR under HOME; null is the default one.
-const ACCOUNTS = [
+const ACCOUNTS: Account[] = [
   { label: "Account 1", dir: null },
   { label: "Account 2", dir: ".claude-account2" },
 ];
@@ -19,18 +27,18 @@ const HOVER_DELAY = 400;
 const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 // Same thresholds as the Claude Code statusline; below the first the bar stays neutral.
-export const rateColor = (pct) => pct < 50 ? "#98c379" : pct < 80 ? "#e5c07b" : "#e06c75";
+export const rateColor = (pct: number): Color => pct < 50 ? "#98c379" : pct < 80 ? "#e5c07b" : "#e06c75";
 
 // Rounded to 5 minutes like the statusline, to absorb /usage dropping the seconds.
-const rounded = (epoch) => Math.floor((epoch + 150) / 300) * 300;
+const rounded = (epoch: number) => Math.floor((epoch + 150) / 300) * 300;
 
-function resetAt(epoch) {
+function resetAt(epoch: number) {
   const at = new Date(rounded(epoch) * 1000);
-  const pad = (n) => String(n).padStart(2, "0");
+  const pad = (n: number) => String(n).padStart(2, "0");
   return `${at.getMonth() + 1}/${at.getDate()} ${pad(at.getHours())}:${pad(at.getMinutes())}`;
 }
 
-function resetIn(epoch) {
+function resetIn(epoch: number) {
   const minutes = Math.round((rounded(epoch) - Date.now() / 1000) / 60);
   if (minutes <= 0) return "Resets soon";
   const d = Math.floor(minutes / 1440), h = Math.floor(minutes % 1440 / 60), m = minutes % 60;
@@ -38,9 +46,9 @@ function resetIn(epoch) {
 }
 
 // NOTE: statusline.sh names the cache after the config folder, without its leading dot.
-const cacheName = (account) => `limits-${(account.dir ?? ".claude").replace(/^\./, "")}.tsv`;
+const cacheName = (account: Account) => `limits-${(account.dir ?? ".claude").replace(/^\./, "")}.tsv`;
 // Claude Code keeps the default account's state beside its folder, not inside it.
-const stateFile = (account) => account.dir ? `${home()}/${account.dir}/.claude.json` : `${home()}/.claude.json`;
+const stateFile = (account: Account) => account.dir ? `${home()}/${account.dir}/.claude.json` : `${home()}/.claude.json`;
 
 // The statusline writes the cache under XDG_CACHE_HOME, which only the user's shell knows.
 async function cacheDir() {
@@ -52,29 +60,39 @@ async function cacheDir() {
 // The statusline only refreshes the account its session runs on: this refreshes every
 // account, so one with no session open stays current. A fresh cache returns at once
 // unless forced.
-function refresh(account, force) {
+function refresh(account: Account, force: boolean) {
   const env = account.dir ? [`CLAUDE_CONFIG_DIR=${home()}/${account.dir}`] : ["-u", "CLAUDE_CONFIG_DIR"];
   return exec("env", [...env, `${home()}/.claude/statusline.sh`, "--refresh-usage", ...(force ? ["--force"] : [])], { timeout: 60000 });
 }
 
 // The sign-in's plan and email, as "/status" shows them.
-async function profile(account) {
+async function profile(account: Account): Promise<Profile | null> {
   const r = await exec("jq", ["-c", ".oauthAccount // {} | {email: .emailAddress, type: .organizationType}", stateFile(account)]);
   if (r.code !== 0) return null;
-  const { email, type } = JSON.parse(r.stdout);
+  const { email, type } = JSON.parse(r.stdout) as OAuthAccount;
   const plan = type?.replace(/^claude_/, "").replace(/^./, c => c.toUpperCase()) ?? null;
   return { email: email ?? null, plan };
 }
 
-function parse(text) {
+function parse(text: string | null): Limit[] {
   const v = text?.trim() ? text.trim().split(/\s+/) : [];
-  const num = (s) => /^\d+$/.test(s ?? "") ? Number(s) : null;
+  const num = (s: string) => /^\d+$/.test(s ?? "") ? Number(s) : null;
   return LIMITS.map((limit, i) => ({ ...limit, pct: num(v[i * 2]), reset: num(v[i * 2 + 1]) }));
 }
 
 export class UsageList {
-  constructor(cx) {
-    this.accounts = ACCOUNTS.map(account => ({ ...account, limits: parse(null), failed: false, profile: null }));
+  declare accounts: AccountState[];
+  declare refreshing: boolean;
+  declare forcing: boolean;
+  declare shown: boolean;
+  declare timer: Task | null;
+  declare dir: string;
+  declare height: number;
+  declare opening: Task | null;
+  declare width: number;
+
+  constructor(cx: Context) {
+    this.accounts = ACCOUNTS.map((account): AccountState => ({ ...account, limits: parse(null), failed: false, profile: null }));
     this.refreshing = false;
     this.forcing = false;
     this.shown = false;
@@ -82,7 +100,7 @@ export class UsageList {
   }
 
   // Polling stops while the window is hidden; render starts it again.
-  start(cx) {
+  start(cx: Context) {
     this.timer?.cancel();
     this.timer = null;
     this.load(cx, false);
@@ -98,7 +116,7 @@ export class UsageList {
   }
 
   // Shows the cache first: a refresh runs Claude Code and takes seconds.
-  load(cx, force) {
+  load(cx: Context, force: boolean) {
     if (this.refreshing) return;
     this.refreshing = true;
     this.forcing = force;
@@ -107,14 +125,14 @@ export class UsageList {
       try {
         this.dir ??= await cacheDir();
         const read = () => Promise.all(this.accounts.map(async account => {
-          account.limits = parse(await readTextFile(`${this.dir}/${cacheName(account)}`).catch(() => null));
+          account.limits = parse(await readTextFile(`${this.dir}/${cacheName(account)}`).catch((): null => null));
         }));
         await read();
         cx.notify();
         if (checking()) return;
         await Promise.all(this.accounts.map(async account => {
-          account.profile = await profile(account).catch(() => null) ?? account.profile;
-          const r = await refresh(account, force).catch(() => null);
+          account.profile = await profile(account).catch((): null => null) ?? account.profile;
+          const r = await refresh(account, force).catch((): null => null);
           account.failed = r?.code !== 0;
         }));
         await read();
@@ -131,15 +149,15 @@ export class UsageList {
   }
 
   // The block takes the height of what it shows, at any zoom and in the rail.
-  fit(height) {
-    const px = Math.ceil(height / settings().zoom);
+  fit(height: number) {
+    const px = Math.ceil(height / (settings().zoom as number));
     if (checking() || Math.abs(px - (this.height ?? 0)) < 1) return;
     this.height = px;
     run("layout.resize", { id: BLOCK, px });
   }
 
   // One state opens the card and turns the lines into a refresh button, so both change together.
-  hover(hovered, cx) {
+  hover(hovered: boolean, cx: Context) {
     this.opening?.cancel();
     this.opening = null;
     if (hovered) {
@@ -155,7 +173,7 @@ export class UsageList {
   }
 
   // The same colours as statusline: neutral until the first threshold.
-  column(t, limit, w) {
+  column(t: Theme, limit: Limit, w: number) {
     const { short, pct } = limit;
     return v_flex().w(w).flex_none().gap(3)
       .child(h_flex().gap(4).items_center().justify_end()
@@ -168,7 +186,7 @@ export class UsageList {
 
   // A line an account, with the limits in fixed columns so the two lines align. Resting on it shows the
   // card with the same values, so the lines can give way to what a click does: refresh now.
-  summary(t) {
+  summary(t: Theme) {
     const widths = [48, 48, 64];
     const busy = this.forcing;
     const cover = this.shown || busy;
@@ -181,7 +199,7 @@ export class UsageList {
         .border_1().border_color(this.shown ? t.border : "#00000000")
         .map(el => this.shown ? el.rounded_b(10) : el.rounded(7))
         .whitespace_nowrap().cursor_pointer().when(cover, el => el.bg(t.hover))
-        .on_size_change(({ width }) => { this.width = Math.round(width / settings().zoom); })
+        .on_size_change(({ width }) => { this.width = Math.round(width / (settings().zoom as number)); })
         .on_hover((hovered, cx) => this.hover(hovered, cx))
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => this.load(cx, true))
         .children(this.accounts.map((account, i) => h_flex().gap(6).items_center()
@@ -196,12 +214,12 @@ export class UsageList {
   }
 
   // Everything the two lines leave out: plan, email and when each limit resets.
-  card(t) {
+  card(t: Theme) {
     return v_flex().w(this.width ?? 276).px(14).py(2).rounded_t(10).border_t(1).border_x(1).border_color(t.border).bg(t.popover).text_size(12.5)
       .children(this.accounts.map((account, i) => this.account(t, account, i)));
   }
 
-  limitRow(t, id, limit) {
+  limitRow(t: Theme, id: string, limit: Limit) {
     const { label, pct, reset } = limit;
     const fill = pct === null ? null : pct < 50 ? t.muted : rateColor(pct);
     return v_flex().id(id).gap(5).when(reset !== null, el => el.tooltip(`Resets ${resetAt(reset)}`))
@@ -215,7 +233,7 @@ export class UsageList {
         .when(pct !== null, el => el.child(div().h_full().rounded(2).bg(fill).w(`${Math.min(pct, 100)}%`))));
   }
 
-  account(t, account, i) {
+  account(t: Theme, account: AccountState, i: number) {
     const p = account.profile;
     return v_flex().gap(9).py(10).when(i > 0, el => el.border_t(1).border_color(t.border))
       .child(h_flex().id(`usage-account-${i}`).gap(7).items_center().whitespace_nowrap()
@@ -231,7 +249,7 @@ export class UsageList {
 
 
   // A rail has room for one number an account: the limit closest to running out.
-  narrow(t) {
+  narrow(t: Theme) {
     return v_flex().w_full().items_center().gap(4).py(8).border_t(1).border_color(t.border).text_size(11.5)
       .on_size_change(({ height }) => this.fit(height))
       .children(this.accounts.map((account, i) => {
@@ -243,7 +261,7 @@ export class UsageList {
       }));
   }
 
-  render(t, narrow) {
+  render(t: Theme, narrow: boolean) {
     return narrow ? this.narrow(t) : this.summary(t);
   }
 }

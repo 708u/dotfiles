@@ -5,50 +5,76 @@
 // computer or on each connected machine).
 
 import { View, div, svg } from "gpui-kit";
+import type { AsyncContext, Color, Context, Element, FocusHandle } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { agents, spaces, terminals, panes, run, hc, theme, settings, props, closeOverlay, openOverlay, shared, setShared } from "herdr";
+import type { AgentInfo, PaneInfo, SpaceInfo, Status, TabInfo } from "herdr";
+import type { Props } from "gpui-shell";
+
+type Theme = Record<string, Color>;
+
+interface HcMachine {
+  name: string;
+  state: string;
+  temporary?: boolean;
+}
+
+interface TabRow {
+  w: SpaceInfo;
+  ctx: TabInfo;
+  mine: AgentInfo[];
+  label: string;
+  team: number;
+}
+
+type Row =
+  | { kind: "head"; w: SpaceInfo }
+  | ({ kind: "ctx" } & TabRow)
+  | { kind: "earlier"; count: number }
+  | { kind: "new" }
+  | { kind: "space"; machine: string | null };
 
 const LIST_MAX = 520;
 
-const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
+const MARK: Record<string, Color> = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
 
 // Space colors, kept by space id in shared "space.colors": a theme
 // color name ("ansi6") or a picked #rrggbb. A space seen without one gets
 // the theme color fewest spaces use, once; every mod does the same in the
 // same order, so they agree, and adding or renaming spaces moves nothing.
 const PROJECT_COLORS = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
-function spaceColors() {
+function spaceColors(): Record<string, string> {
   const ids = new Set(spaces().map((p) => p.id));
-  const kept = Object.fromEntries(Object.entries(shared("space.colors") ?? {}).filter(([id]) => ids.has(id)));
-  let changed = Object.keys(kept).length !== Object.keys(shared("space.colors") ?? {}).length;
+  const kept = Object.fromEntries(Object.entries(shared("space.colors") as Record<string, string> ?? {}).filter(([id]) => ids.has(id)));
+  let changed = Object.keys(kept).length !== Object.keys(shared("space.colors") as Record<string, string> ?? {}).length;
   for (const p of spaces()) {
     if (kept[p.id] || p.name === "~") continue;
-    const uses = (c) => Object.values(kept).filter((v) => v === c).length;
+    const uses = (c: string) => Object.values(kept).filter((v) => v === c).length;
     kept[p.id] = PROJECT_COLORS.reduce((best, c) => (uses(c) < uses(best) ? c : best));
     changed = true;
   }
   if (changed) setShared("space.colors", kept);
   return kept;
 }
-function spaceColor(t, p) {
+function spaceColor(t: Theme, p: SpaceInfo): Color {
   if (p.name === "~") return t.dim;
   const c = spaceColors()[p.id] ?? PROJECT_COLORS[0];
-  return c.startsWith("#") ? c : (MARK[c] ?? t[c]);
+  return c.startsWith("#") ? c as Color : (MARK[c] ?? t[c]);
 }
 
 // Keep the whole leading emoji in the avatar (same rule in spaces and picker).
 // Newer pictographs such as 🖥 may be drawn as emoji without VS16. A trailing
 // selector, modifier or joiner can signal that we matched only part of a glyph.
 const EMOJI = /^(?:[#*0-9]\uFE0F?\u20E3|\p{Regional_Indicator}{2}|(?:\p{Emoji_Presentation}|(?=[\u{1F000}-\u{1FFFF}])\p{Extended_Pictographic}|\p{Extended_Pictographic}(?=\uFE0F)|\p{Emoji_Modifier_Base}(?=\p{Emoji_Modifier}))\uFE0F?[\p{Emoji_Modifier}\u{E0020}-\u{E007F}]*(?:\u200D\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?)*)(?![\p{Grapheme_Extend}\p{Emoji_Modifier}\u200D])/u;
-function spaceAvatar(name) {
+function spaceAvatar(name: string) {
   return EMOJI.exec(name)?.[0] ?? ([...name][0]?.toUpperCase() ?? "?");
 }
 
 // NOTE: label() and clean() follow the personal-tabs tab bar, so a tab reads the same in both.
 // A tab nobody named is called by its position, which says nothing about the work. Where its agent's
 // title says nothing either, its terminal's name (hc run --name) is the only thing telling tabs apart here.
-const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
-function label(tab, lead, terminalName) {
+const clean = (s: string) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
+function label(tab: TabInfo, lead: PaneInfo, terminalName: string) {
   const prog = lead?.program?.name;
   const base = tab.named ? tab.name : terminalName ?? prog ?? "Terminal";
   if (!lead?.program?.agent) return base;
@@ -60,7 +86,16 @@ function label(tab, lead, terminalName) {
 }
 
 export default class Picker extends View {
-  init(_props, cx) {
+  declare filter: string;
+  declare input: InputState;
+  declare at: number | null;
+  declare scroll: number;
+  declare showEarlier: boolean;
+  declare machines: string[];
+  declare handle: FocusHandle;
+  declare listHeight: number;
+
+  init(_props: Props, cx: AsyncContext) {
     this.filter = "";
     this.input = InputState.new({ placeholder: "Go to a tab, space or agent…" });
     this.input.on("change", (_e, cx) => {
@@ -79,7 +114,7 @@ export default class Picker extends View {
     cx.spawn(async (cx) => {
       try {
         const r = await hc(["machine", "ls", "--json"]);
-        if (r.code === 0) this.machines = (JSON.parse(r.stdout).machines ?? []).filter((m) => m.state === "connected" && !m.temporary).map((m) => m.name);
+        if (r.code === 0) this.machines = (JSON.parse(r.stdout).machines ?? []).filter((m: HcMachine) => m.state === "connected" && !m.temporary).map((m: HcMachine) => m.name);
       } catch {}
       cx.notify();
     });
@@ -89,14 +124,14 @@ export default class Picker extends View {
     closeOverlay(props().overlay);
   }
 
-  rows() {
+  rows(): Row[] {
     const f = this.filter.toLowerCase();
     const all = agents();
     const allPanes = panes();
     const live = terminals().filter((x) => x.state === "live");
-    const teamOf = (addrs) => {
+    const teamOf = (addrs: string[]) => {
       let n = 0;
-      const walk = (a) => live.filter((x) => x.parent === a).forEach((k) => (n++, walk(k.address)));
+      const walk = (a: string) => live.filter((x) => x.parent === a).forEach((k) => (n++, walk(k.address)));
       addrs.forEach(walk);
       return n;
     };
@@ -115,9 +150,9 @@ export default class Picker extends View {
     });
     const busy = groups.filter((p) => p.w.status && p.ctxs.length);
     const quiet = groups.filter((p) => !p.w.status && p.ctxs.length);
-    busy.sort((a, b) => (b.w.status === "blocked") - (a.w.status === "blocked"));
-    const out = [];
-    const add = (p) => {
+    busy.sort((a, b) => ((b.w.status === "blocked") as unknown as number) - ((a.w.status === "blocked") as unknown as number));
+    const out: Row[] = [];
+    const add = (p: { w: SpaceInfo; ctxs: TabRow[] }) => {
       out.push({ kind: "head", w: p.w });
       for (const c of p.ctxs) out.push({ kind: "ctx", ...c });
     };
@@ -132,7 +167,7 @@ export default class Picker extends View {
     return out;
   }
 
-  go(r, cx) {
+  go(r: Row, cx?: Context) {
     if (!r) return;
     if (r.kind === "earlier") {
       this.at = this.rows().filter(r => r.kind !== "head").findIndex(r => r.kind === "earlier");
@@ -147,13 +182,13 @@ export default class Picker extends View {
     else if (r.kind === "space") run("space.new", { machine: r.machine ?? "" });
   }
 
-  glyph(t, st) {
+  glyph(t: Theme, st: Status | null) {
     if (st === "working") return svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900);
     return div().w(12).flex_none().text_color(t[st] ?? t.dim).child(st === "idle" ? "○" : st ? "●" : "·");
   }
 
   render() {
-    const t = theme();
+    const t = theme() as Theme;
     const rows = this.rows();
     const pickable = rows.filter((r) => r.kind !== "head");
     // Opens on where you are.
@@ -164,7 +199,7 @@ export default class Picker extends View {
     // y. Scrolling moves the strip only as far as it takes to keep the selected
     // row in view, so the arrows can't run the selection off the list.
     const H = { head: 29, earlier: 35, new: 36, ctx: 32, space: 32 };
-    const tops = [];
+    const tops: number[] = [];
     let y = 0;
     rows.forEach((r) => { tops.push(y); y += H[r.kind] ?? 32; });
     const total = y;
@@ -177,13 +212,13 @@ export default class Picker extends View {
       if (tops[si] < this.scroll) this.scroll = tops[si];
       if (tops[si] + (H[sel.kind] ?? 32) > this.scroll + height) this.scroll = tops[si] + (H[sel.kind] ?? 32) - height;
     }
-    const place = (el, i) =>
+    const place = (el: Element, i: number) =>
       fixed
         ? el.absolute().left(0).right(0).top(tops[i] - this.scroll).bottom(height - (tops[i] + (H[rows[i].kind] ?? 32) - this.scroll))
         : el;
-    const visible = (i) => !fixed || (tops[i] + (H[rows[i].kind] ?? 32) > this.scroll && tops[i] < this.scroll + height);
+    const visible = (i: number) => !fixed || (tops[i] + (H[rows[i].kind] ?? 32) > this.scroll && tops[i] < this.scroll + height);
 
-    const row = (r) => {
+    const row = (r: Row): Element => {
       if (r.kind === "head") {
         return h_flex()
           .px(10)
@@ -287,7 +322,7 @@ export default class Picker extends View {
         v_flex()
           .id("pk-list")
           .on_size_change((size, cx) => {
-            this.listHeight = size.height / settings().zoom;
+            this.listHeight = size.height / (settings().zoom as number);
             cx.notify();
           })
           .h(Math.min(LIST_MAX, total))
