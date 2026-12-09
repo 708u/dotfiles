@@ -26,6 +26,7 @@ interface TabRow {
   mine: AgentInfo[];
   label: string;
   team: number;
+  depth: number;
 }
 
 type Row =
@@ -135,7 +136,18 @@ export default class Picker extends View {
       addrs.forEach(walk);
       return n;
     };
-    const groups = spaces().map((w) => {
+    const sp = spaces();
+    const ids = new Set(sp.map((w) => w.id));
+    const named = (shared("space.parents") ?? {}) as Record<string, string>;
+    const parentOf = (w: SpaceInfo) => (ids.has(named[w.id]) && named[w.id] !== w.id ? named[w.id] : null);
+    const byId = new Map(sp.map((w) => [w.id, w]));
+    const ancestors = (w: SpaceInfo) => {
+      const out: SpaceInfo[] = [];
+      for (let p = parentOf(w); p && !out.some((a) => a.id === p) && p !== w.id; p = parentOf(byId.get(p))) out.push(byId.get(p));
+      return out;
+    };
+    const groups = new Map(sp.map((w) => {
+      const names = [w.name, ...ancestors(w).map((a) => a.name)];
       const ctxs = w.tabs
         .map((ctx) => {
           const mine = all.filter((a) => a.tab === ctx.id);
@@ -143,24 +155,49 @@ export default class Picker extends View {
           // Remote panes may name their terminal without the machine; terminals() always has it.
           const address = lead?.terminal && w.machine && !lead.terminal.startsWith(`${w.machine}/`) ? `${w.machine}/${lead.terminal}` : lead?.terminal;
           const terminalName = live.find((x) => x.address === address)?.name ?? undefined;
-          return { w, ctx, mine, label: label(ctx, lead, terminalName), team: teamOf(mine.map((a) => a.address)) };
+          return { w, ctx, mine, label: label(ctx, lead, terminalName), team: teamOf(mine.map((a) => a.address)), depth: 0 };
         })
         .filter((c) => {
-          const text = [w.name, c.label, ...c.mine.map((a) => a.program?.name ?? "")].join(" ").toLowerCase();
+          const text = [...names, c.label, ...c.mine.map((a) => a.program?.name ?? "")].join(" ").toLowerCase();
           return terms.every((term) => text.includes(term));
         });
-      return { w, ctxs };
-    });
-    const busy = groups.filter((p) => p.w.status && p.ctxs.length);
-    const quiet = groups.filter((p) => !p.w.status && p.ctxs.length);
-    busy.sort((a, b) => ((b.w.status === "blocked") as unknown as number) - ((a.w.status === "blocked") as unknown as number));
+      return [w.id, ctxs] as const;
+    }));
+    // A space and the spaces under it (as the sidebar nests them) stay together, children right
+    // after their parent; a child is indented only under a parent that has rows here.
+    const kids = new Map<string, SpaceInfo[]>();
+    for (const w of sp) {
+      const p = ancestors(w).length ? parentOf(w) : null;
+      if (p) kids.set(p, [...(kids.get(p) ?? []), w]);
+    }
+    const visited = new Set<string>();
+    // Tops first; a space only reachable through a loop of parents becomes a top of its own.
+    const tops = [...sp.filter((w) => !ancestors(w).length), ...sp.filter((w) => ancestors(w).length)];
+    const units = tops.map((top) => {
+      const tabs: TabRow[] = [];
+      const shown: SpaceInfo[] = [];
+      const walk = (w: SpaceInfo, depth: number) => {
+        if (visited.has(w.id)) return;
+        visited.add(w.id);
+        const mine = groups.get(w.id);
+        for (const c of mine) tabs.push({ ...c, depth });
+        if (mine.length) shown.push(w);
+        for (const k of kids.get(w.id) ?? []) walk(k, depth + (mine.length ? 1 : 0));
+      };
+      walk(top, 0);
+      return { tabs, shown };
+    }).filter((u) => u.tabs.length);
+    const busy = units.filter((u) => u.shown.some((w) => w.status));
+    const quiet = units.filter((u) => !u.shown.some((w) => w.status));
+    const blocked = (u: { shown: SpaceInfo[] }) => (u.shown.some((w) => w.status === "blocked") as unknown as number);
+    busy.sort((a, b) => blocked(b) - blocked(a));
     const out: Row[] = [];
-    const add = (p: { w: SpaceInfo; ctxs: TabRow[] }) => {
-      for (const c of p.ctxs) out.push({ kind: "ctx", ...c });
+    const add = (u: { tabs: TabRow[] }) => {
+      for (const c of u.tabs) out.push({ kind: "ctx", ...c });
     };
     busy.forEach(add);
     if (quiet.length) {
-      out.push({ kind: "earlier", count: quiet.length });
+      out.push({ kind: "earlier", count: quiet.reduce((n, u) => n + u.shown.length, 0) });
       if (showEarlier || terms.length) quiet.forEach(add);
     }
     out.push({ kind: "new" });
@@ -277,7 +314,9 @@ export default class Picker extends View {
         .child(this.glyph(t, r.ctx.status))
         .child(
           h_flex().w(180).flex_none().gap(6).items_center()
-            .child(h_flex().size(16).flex_none().rounded(4).bg(spaceColor(t, r.w)).items_center().justify_center().text_size(9.5).font_bold().text_color("#ffffff").child(spaceAvatar(r.w.name)))
+            // Like the sidebar: a child steps in under its parent's name, with no mark of its own.
+            .when(r.depth > 0, (el) => el.pl(22 * (r.depth - 1)).child(div().w(16).flex_none().text_color(t.dim).child("└")))
+            .when(!r.depth, (el) => el.child(h_flex().size(16).flex_none().rounded(4).bg(spaceColor(t, r.w)).items_center().justify_center().text_size(9.5).font_bold().text_color("#ffffff").child(spaceAvatar(r.w.name))))
             .child(div().flex_1().truncate().text_size(12).text_color(t.dim).child(r.w.name)),
         )
         .child(div().flex_1().truncate().text_color(t.foreground).when(here, (d) => d.font_semibold()).child(r.label))

@@ -451,6 +451,12 @@ export class SpaceList {
         seen.add(p);
       }
     }
+    // NOTE: personal-picker reads space.parents to draw the same tree.
+    const parents: Record<string, string> = {};
+    for (const r of list) if (parent.get(r)) parents[r.w.id] = parent.get(r).w.id;
+    const known = (shared("space.parents") ?? {}) as Record<string, string>;
+    if (Object.keys(known).length !== Object.keys(parents).length || Object.entries(parents).some(([id, p]) => known[id] !== p))
+      setShared("space.parents", parents);
     const kids = new Map<SpaceRow, SpaceRow[]>();
     for (const r of list) {
       const p = parent.get(r);
