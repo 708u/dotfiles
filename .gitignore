@@ -13,6 +13,9 @@ tmp
 .config/claude/settings.local.json
 .config/claude/settings.json
 
+# codex
+.codex/
+
 # karabiner
 .config/karabiner/automatic_backups/
 .config/karabiner/assets/
