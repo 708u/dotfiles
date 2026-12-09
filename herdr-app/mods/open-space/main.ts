@@ -10,6 +10,9 @@ import type { AsyncContext, Color, Context, FocusHandle } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { exec, hc, run, theme, focused, machines, props, closeOverlay, nextCommand, checking } from "herdr";
 import type { Props } from "gpui-shell";
+import { basename, filterRows, parseRepoList, pinFirst, repoName } from "./repos.js";
+import type { Repo, Row } from "./repos.js";
+import { machineOf, terminalAddress } from "./address.js";
 
 interface Origin {
   machine: string | null;
@@ -19,13 +22,9 @@ interface Origin {
 interface RepoList {
   state: "loading" | "ready" | "error";
   root: string | null;
-  repos: { path: string; name: string }[];
+  repos: Repo[];
   promise?: Promise<void>;
 }
-
-type Row =
-  | { kind: "repo"; path: string; label: string }
-  | { kind: "info" | "error"; label: string };
 
 interface SpaceNewResult {
   space?: string;
@@ -43,26 +42,6 @@ const PRIORITY_COLORS: Record<string, Color> = { P1: "#e06c75", P2: "#e5c07b", P
 const LIST_SCRIPT = 'root=$(ghq root 2>/dev/null); [ -n "$root" ] || root="$HOME/ghq"; ' +
   'printf "#\\t%s\\n" "$root"; ' +
   'for g in "$root"/*/*/*/.git/; do [ -d "$g" ] || continue; d=${g%/.git/}; printf "%s\\t%s\\n" "$d" "${d#"$root"/}"; done';
-
-const basename = (p: string) => p.replace(/\/+$/, "").split("/").pop() || p;
-
-// fzf-like: every space-separated term must appear in order (case-insensitive);
-// contiguous matches rank first, then the original order.
-function score(text: string, query: string): number | null {
-  const s = text.toLowerCase();
-  let total = 0;
-  for (const term of query.toLowerCase().split(/\s+/).filter(Boolean)) {
-    if (s.includes(term)) continue;
-    let i = 0;
-    for (const ch of term) {
-      i = s.indexOf(ch, i);
-      if (i < 0) return null;
-      i++;
-    }
-    total++;
-  }
-  return total;
-}
 
 export default class OpenSpace extends View {
   declare origin: Origin;
@@ -82,8 +61,7 @@ export default class OpenSpace extends View {
   init(_props: Props, cx: AsyncContext) {
     const f = focused();
     const address = f?.terminal ?? "";
-    // A terminal on another machine is addressed "<machine>/<id>".
-    this.origin = { machine: address.includes("/") ? address.split("/")[0] : null, cwd: f?.cwd ?? null };
+    this.origin = { machine: machineOf(address), cwd: f?.cwd ?? null };
     this.machine = this.origin.machine;
     this.priority = "P2";
     this.agent = true;
@@ -134,12 +112,9 @@ export default class OpenSpace extends View {
       try {
         const r = await exec("sh", ["-c", LIST_SCRIPT], { on: machine, timeout: 10000 });
         if (r.code !== 0) throw new Error(r.stderr);
-        for (const line of r.stdout.split("\n")) {
-          const [a, b] = line.split("\t");
-          if (a === "#") entry.root = b;
-          // A remote shell can print terminal control sequences; keep only path lines.
-          else if (a?.startsWith("/") && b) entry.repos.push({ path: a, name: b });
-        }
+        const parsed = parseRepoList(r.stdout);
+        entry.root = parsed.root;
+        entry.repos = parsed.repos;
         entry.state = "ready";
       } catch {
         entry.state = "error";
@@ -156,8 +131,7 @@ export default class OpenSpace extends View {
     try {
       const r = await exec("git", ["-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"], { on: machine, timeout: 10000 });
       if (r.code !== 0) return null;
-      const dir = r.stdout.trim().replace(/\/\.git$/, "");
-      return dir.startsWith(list.root + "/") ? dir.slice(list.root.length + 1) : null;
+      return repoName(r.stdout, list.root);
     } catch {
       return null;
     }
@@ -174,16 +148,9 @@ export default class OpenSpace extends View {
     else if (list.state === "error") out.push({ kind: "error", label: "! " + this.machineLabel() + " に接続できない" });
     else {
       // The repository the current folder belongs to comes first, so Enter alone picks it.
-      const pin = this.originRepo;
-      const repos = pin ? [...list.repos.filter((r) => r.name === pin), ...list.repos.filter((r) => r.name !== pin)] : list.repos;
-      for (const r of repos) out.push({ kind: "repo", path: r.path, label: r.name });
+      for (const r of pinFirst(list.repos, this.originRepo)) out.push({ kind: "repo", path: r.path, label: r.name });
     }
-    if (!this.query) return out;
-    return out
-      .map((r, i) => ({ r, i, s: r.kind === "info" || r.kind === "error" ? 0 : score(r.label, this.query) }))
-      .filter((x) => x.s !== null)
-      .sort((a, b) => a.s - b.s || a.i - b.i)
-      .map((x) => x.r);
+    return filterRows(out, this.query);
   }
 
   // This computer first, then every other machine, then back.
@@ -235,8 +202,7 @@ export default class OpenSpace extends View {
       try { made = JSON.parse(r.stdout); } catch {}
       if (r.code !== 0 || !made.space) throw new Error(made.error || r.stderr.trim() || r.stdout.trim() || "space.new failed");
       if (made.terminal) {
-        const address = machine && !made.terminal.includes("/") ? machine + "/" + made.terminal : made.terminal;
-        const l = await hc(["label", address, "space.priority=" + this.priority]);
+        const l = await hc(["label", terminalAddress(machine, made.terminal), "space.priority=" + this.priority]);
         if (l.code !== 0) throw new Error("hc label: " + (l.stderr.trim() || l.stdout.trim()));
       }
       run("space.select", { id: made.space });
