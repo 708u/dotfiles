@@ -305,7 +305,6 @@ export default class OpenSpace extends View {
         const m = e.modifiers;
         if (k === "escape") return this.close();
         if (k === "enter") cx.spawn(async (cx) => { const p = this.choose(sel); cx.notify(); await p; cx.notify(); });
-        else if (k === "tab" && !m.shift) this.nextMachine(cx);
         else if (k === "left") this.movePriority(-1);
         else if (k === "right") this.movePriority(1);
         else if (k === "down" || (m.control && (k === "n" || k === "j"))) this.at = Math.min(this.at + 1, rows.length - 1);
