@@ -1,7 +1,7 @@
 // Builds the herdr-app mods from mods/<name>/ into the folder the app loads them from, and type-checks them.
 //   bun mods.ts build   writes ../.config/herdr-app/mods/<name>/
 //   bun mods.ts watch   rebuilds a mod's file each time it changes in mods/<name>/
-//   bun mods.ts check   runs tsc on every mod that has a tsconfig.json
+//   bun mods.ts check   runs tsc on every mod that has a tsconfig.json, and on its tests with tsconfig.test.json
 import tsBlankSpace from "ts-blank-space";
 import { existsSync, watch } from "node:fs";
 import { copyFile, lutimes, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
@@ -11,10 +11,11 @@ const sourceDir = join(import.meta.dir, "mods");
 const outDir = join(import.meta.dir, "..", ".config", "herdr-app", "mods");
 const installedModsDir = join(Bun.env.HERDR_APP_HOME ?? join(Bun.env.HOME ?? "", ".config", "herdr-app"), "mods");
 
-// The type-checker's files stay in the source, and the app writes its own files into the built mod.
-const sourceOnly = new Set(["tsconfig.json", "gpui-kit.d.ts"]);
+// The type-checker's files and the tests stay in the source, and the app writes its own files into the built mod.
+const sourceOnly = new Set(["tsconfig.json", "tsconfig.test.json", "gpui-kit.d.ts"]);
+const isTest = (name: string) => name.endsWith(".test.ts");
 const appWritten = (name: string) => name.startsWith(".") || name.endsWith(".d.ts") || name === "jsconfig.json";
-const isSource = (name: string) => name.endsWith(".ts") && !name.endsWith(".d.ts");
+const isSource = (name: string) => name.endsWith(".ts") && !name.endsWith(".d.ts") && !isTest(name);
 const isAsset = (name: string) => !name.startsWith(".") && !name.endsWith(".ts") && !sourceOnly.has(name);
 const outName = (name: string) => (isSource(name) ? name.replace(/\.ts$/, ".js") : name);
 
@@ -104,15 +105,21 @@ async function check(): Promise<boolean> {
   const checked = (await mods()).filter((mod) => existsSync(join(sourceDir, mod, "tsconfig.json")));
   const codes = await Promise.all(
     checked.map(async (mod) => {
-      if (!(await ensureTypes(mod))) return 1;
-      const proc = Bun.spawn([tsc, "-p", join(sourceDir, mod), "--pretty", "false"], { stdout: "pipe", stderr: "pipe" });
-      const output = (await new Response(proc.stdout).text()) + (await new Response(proc.stderr).text());
-      const code = await proc.exited;
-      if (output.trim()) console.log(output.trimEnd());
-      return code;
+      if (!(await ensureTypes(mod))) return [1];
+      // The tests get Bun's types, which the mod's own tsconfig.json leaves out because the app has no Bun.
+      const projects = ["tsconfig.json", "tsconfig.test.json"].map((name) => join(sourceDir, mod, name)).filter(existsSync);
+      return Promise.all(
+        projects.map(async (project) => {
+          const proc = Bun.spawn([tsc, "-p", project, "--pretty", "false"], { stdout: "pipe", stderr: "pipe" });
+          const output = (await new Response(proc.stdout).text()) + (await new Response(proc.stderr).text());
+          const code = await proc.exited;
+          if (output.trim()) console.log(output.trimEnd());
+          return code;
+        }),
+      );
     }),
   );
-  return codes.every((code) => code === 0);
+  return codes.flat().every((code) => code === 0);
 }
 
 function watchSources() {

@@ -22,6 +22,9 @@ make update
 # pull で herdr-app/mods/ が更新されたとき、アプリが読み込む mod を再ビルドする
 make herdr-mods
 
+# herdr-app の mod のテストを bun test で実行する
+make herdr-test
+
 # ビルドのみ（適用しない）
 darwin-rebuild build --flake .
 ```

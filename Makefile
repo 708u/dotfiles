@@ -1,4 +1,4 @@
-.PHONY: apply bootstrap update herdr-deps herdr-mods herdr-check herdr-watch
+.PHONY: apply bootstrap update herdr-deps herdr-mods herdr-check herdr-test herdr-watch
 
 HOST ?= $(shell scutil --get LocalHostName)
 # DOTFILES_PRIVATE_FLAKE が設定されている場合、private input はその flake に置き換えられる
@@ -30,6 +30,9 @@ herdr-mods: herdr-deps
 
 herdr-check: herdr-deps
 	$(HERDR_BUN) mods.ts check
+
+herdr-test: herdr-deps
+	$(HERDR_BUN) test
 
 # 作業中の編集内容がアプリに反映されるよう、mod の .ts ファイルが保存されるたびに .js ファイルを再生成する
 herdr-watch: herdr-deps

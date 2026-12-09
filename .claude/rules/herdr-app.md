@@ -17,6 +17,9 @@ make herdr-mods
 # mod を型チェックする
 make herdr-check
 
+# herdr-app の mod のテストを bun test で実行する
+make herdr-test
+
 # mod のファイルが保存されるたびに再ビルドする
 make herdr-watch
 
@@ -31,6 +34,12 @@ herdr-app check .config/herdr-app/mods/<mod>
 - 空白への置換によって消去できる TypeScript 構文のみを使用する。enum、namespace、parameter property は使用できず、`tsconfig.json` でエラーとして報告される
 - `init` 内で代入するフィールドは `declare` で宣言する。通常のフィールド宣言はクラスフィールドとして .js に残り、基底クラスのコンストラクタが戻った後に undefined へリセットされる
 - `.config/herdr-app/mods/` 配下のファイルは編集しないこと。ビルドで上書きされ、git でも無視されるディレクトリである。ソースディレクトリにある `gpui-kit.d.ts` は、`make herdr-check` で更新されるコピーである
+
+## テスト
+
+- テストランナーは bun test である。テストは `herdr-app/mods/<mod>/` 内の対象コードと同じディレクトリに `<name>.test.ts` として配置する。`make herdr-mods` はビルドされた mod に `*.test.ts` ファイルを含めない。
+- `gpui-kit`、`gpui-base`、`herdr` はアプリが mod を実行している間だけ存在するため、これらから値をインポートするファイルをテストからインポートすることはできない。テスト対象のロジックは、これらのモジュールから型だけをインポートするファイルに移動し、メインファイルとテストの両方からそのファイルをインポートする。
+- テストを含む mod には、`tsconfig.json` を継承して Bun の型を追加する `tsconfig.test.json` が設定されており、`make herdr-check` はそれを使ってテストを型チェックする。アプリは Bun の API を提供しないため、mod の `tsconfig.json` は `*.test.ts` を除外している。mod に最初のテストを追加するときは、すでにテストがある mod から `tsconfig.test.json` をコピーする。
 
 ## 注意点
 
