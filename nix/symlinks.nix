@@ -23,8 +23,9 @@ let
     // lib.mapAttrs' (name: src:
       lib.nameValuePair ".claude/skills/${name}" { source = src; }) externalSkills;
 
+  # flake の評価では git が追跡しているファイルのみが対象になるため、mod の一覧は git が無視するビルド結果ではなく、ソースから取得する
   herdrAppMods = lib.filterAttrs (_: type: type == "directory")
-    (builtins.readDir ../.config/herdr-app/mods);
+    (builtins.readDir ../herdr-app/mods);
 
   # herdr-app の layout や mod はアプリ内で作成してからこのリポジトリに移動するため、配置先に手動で作成した symlink が残る。force を指定すると、activation 時にその symlink で停止せずに置き換えられる。
   herdrAppLink = path: {

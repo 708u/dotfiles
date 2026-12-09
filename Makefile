@@ -19,7 +19,7 @@ bootstrap:
 update:
 	nix flake update
 
-HERDR_BUN = cd .config/herdr-app && bun
+HERDR_BUN = cd herdr-app && bun
 
 herdr-deps:
 	$(HERDR_BUN) install --frozen-lockfile

@@ -110,7 +110,7 @@ claude.ai からの同期などツールが書き込む skill は
 
 ### herdr-app の設定
 
-`.config/herdr-app/` には、herdr-app の個人用 layout、`keys.json`、mod がある。アプリ自体も `~/.config/herdr-app/` にファイルを書き込むため、`symlinks.nix` でそれぞれをそのディレクトリにリンクしている。
+`.config/herdr-app/` には、herdr-app の個人用 layout と `keys.json` に加え、`make herdr-mods` が `herdr-app/mods/` からビルドした mod が格納される。アプリ自身も `~/.config/herdr-app/` にファイルを書き込むため、`symlinks.nix` がそれぞれをそのディレクトリへリンクしている。
 
 mod の書き方と layout の編集方法は `.claude/rules/herdr-app.md` に記載されている。
 

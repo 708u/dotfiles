@@ -1,22 +1,23 @@
 ---
 paths:
+  - "herdr-app/**"
   - ".config/herdr-app/**"
 ---
 
 # herdr-app
 
-`.config/herdr-app/` には、herdr-app の個人用 layout、`keys.json`、各 mod が置かれている。アプリ自身も `~/.config/herdr-app/` にファイルを書き込むため、`symlinks.nix` は layout、`keys.json`、各 mod をそのディレクトリへ 1 つずつリンクする。
+herdr-app の mod のソースは `herdr-app/mods/<mod>/` にあり、`make herdr-mods` で `.config/herdr-app/mods/<mod>/` にビルドされる。`.config/herdr-app/` には個人用の layout と `keys.json` もそのまま配置されている。アプリ自身も `~/.config/herdr-app/` にファイルを書き込むため、`symlinks.nix` が layout、`keys.json`、ビルド済みの各 mod をそのディレクトリへ 1 つずつリンクしている。
 
 ## コマンド
 
 ```bash
-# mod の .ts ファイルから、herdr-app が読み込む .js ファイルを生成する
+# herdr-app/mods/ にある mod を .config/herdr-app/mods/ へビルドする
 make herdr-mods
 
 # mod を型チェックする
 make herdr-check
 
-# mod の .ts が保存されるたびに、アプリが読み込む .js を生成する
+# mod のファイルが保存されるたびに再ビルドする
 make herdr-watch
 
 # mod を 1 回読み込み、初期の description を確認する
@@ -25,15 +26,15 @@ herdr-app check .config/herdr-app/mods/<mod>
 
 ## mod の作成
 
-- mod API は、アプリ付属のガイドである `~/.config/herdr-app/AGENTS.md` と、アプリが各 mod ディレクトリに書き込む `gpui-kit.d.ts` に記載されている。アプリはバージョンに合わせて両方を書き換えるため、記憶に頼らずこれらを確認すること。ガイドは長いため、必要なセクションを検索して参照する
-- mod は TypeScript で記述する。アプリは .js のみを読み込むため、`make herdr-mods` は各 .ts の隣に .js を生成する。型は空白に置換されるため、アプリが報告する行番号と列番号は .ts と一致する。生成された .js ファイルはコミットしない
+- mod の API は、アプリ独自のガイドである `~/.config/herdr-app/AGENTS.md` と `gpui-kit.d.ts` に記載されている。アプリはビルド済みの各 mod に `gpui-kit.d.ts` を書き込み、`make herdr-check` はそれをソースと同じディレクトリにコピーする。アプリはバージョンに合わせて両方を書き換えるため、記憶に頼らずこれらを確認すること。ガイドは長いため、必要なセクションを検索して参照する
+- mod は TypeScript で記述する。アプリは .js しか読み込まないため、`make herdr-mods` は各 .ts をビルド済み mod 内の .js に変換し、`mod.json` やアイコンなどの他のファイルをコピーする。型注釈は空白に置き換えられるため、ビルド済みの .js に対してアプリが報告する行番号と列番号は、`herdr-app/mods/` 内の .ts と一致する
 - 空白への置換によって消去できる TypeScript 構文のみを使用する。enum、namespace、parameter property は使用できず、`tsconfig.json` でエラーとして報告される
 - `init` 内で代入するフィールドは `declare` で宣言する。通常のフィールド宣言はクラスフィールドとして .js に残り、基底クラスのコンストラクタが戻った後に undefined へリセットされる
-- mod ディレクトリ内の `gpui-kit.d.ts` と `jsconfig.json` は編集しない。これらはアプリが書き込み、git では無視される
+- `.config/herdr-app/mods/` 配下のファイルは編集しないこと。ビルドで上書きされ、git でも無視されるディレクトリである。ソースディレクトリにある `gpui-kit.d.ts` は、`make herdr-check` で更新されるコピーである
 
 ## 注意点
 
-- **リロード**: アプリは symlink のリンク先を監視しない。`make herdr-mods` と `make herdr-watch` は、.js を書き換えた後に mod の symlink を touch する。layout、`keys.json`、`mod.json`、アイコンなど他のファイルを編集した後は、アプリが再読み込みするように `~/.config/herdr-app/` 内の対応する symlink に対して `touch -h` を実行する
-- **worktree**: `~/.config/herdr-app/` 内の symlink は main の作業ツリーを指しているため、worktree で編集した mod はアプリで実行されない。worktree 内では `make herdr-check` と `herdr-app check` で確認する
-- **アプリに同梱されている layout と mod**: アプリは起動のたびにこれらを置き換える。変更するには、`herdr-app do layout.clone` または `herdr-app do mod.clone` で clone し、clone したものを `.config/herdr-app/` へ移動して、元の場所に symlink を配置する。`make apply` はその手動で作成した symlink を置き換える。git は `mods/` 配下の .js ファイルを無視するため、clone した mod の .js ファイルを .ts にリネームし、他の mod からコピーした `tsconfig.json` を配置する
+- **リロード**: アプリは symlink のリンク先を監視しない。`make herdr-mods` と `make herdr-watch` は、ビルド済みの mod を変更した後に mod の symlink を touch する。layout や `keys.json` を編集した後は、アプリが再読み込みするように、`~/.config/herdr-app/` 内の対応する symlink に対して `touch -h` を実行する
+- **worktree**: `~/.config/herdr-app/` 内の symlink は main の作業ツリー内のビルドを指しているため、worktree で編集した mod はアプリで実行されない。worktree では、`make herdr-check` と、worktree のビルドに対する `herdr-app check` でチェックする
+- **アプリに同梱されている layout と mod**: アプリは起動するたびにこれらを置き換える。layout を変更するには、`herdr-app do layout.clone` で clone し、clone したものを `.config/herdr-app/` に移動して、元の場所に symlink を配置する。手動で作成したその symlink は、`make apply` で置き換えられる。mod を変更するには、`herdr-app do mod.clone` で clone し、clone したものを `herdr-app/mods/` に移動して、.js ファイルの拡張子を .ts に変更し、別の mod からコピーした `tsconfig.json` を配置する。`git add` と `make herdr-mods` を実行した後、`make apply` でビルド済みの mod をリンクする
 - **ラベル**: mod は Claude Code セッションの hc ターミナルのラベルを読み取り、セッションが報告する内容を表示する。`statusline.sh` は `cc.model`、`cc.effort`、`cc.ctx`、`cc.branch` を設定する。herdr-subagents プラグインは `cc.subagents`、`cc.session`、`cc.transcript` を設定する。herdr-priority スキルは `space.priority` を設定する。spawn-worktree-task スキルは、セッションが開始された space を `space.parent` に設定し、sidebar はその space の子として新しい space を表示する
