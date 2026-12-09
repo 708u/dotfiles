@@ -124,8 +124,8 @@ export default class Picker extends View {
     closeOverlay(props().overlay);
   }
 
-  rows(): Row[] {
-    const f = this.filter.toLowerCase();
+  rows(filter = this.filter, showEarlier = this.showEarlier): Row[] {
+    const f = filter.toLowerCase();
     const all = agents();
     const allPanes = panes();
     const live = terminals().filter((x) => x.state === "live");
@@ -159,7 +159,7 @@ export default class Picker extends View {
     busy.forEach(add);
     if (quiet.length) {
       out.push({ kind: "earlier", count: quiet.length });
-      if (this.showEarlier || f) quiet.forEach(add);
+      if (showEarlier || f) quiet.forEach(add);
     }
     out.push({ kind: "new" });
     out.push({ kind: "space", machine: null });
@@ -203,6 +203,9 @@ export default class Picker extends View {
     let y = 0;
     rows.forEach((r) => { tops.push(y); y += H[r.kind] ?? 32; });
     const total = y;
+    // A filter only removes rows from every space with the quiet ones open, so the list
+    // keeps that height and typing doesn't resize the dialog.
+    const tallest = this.rows("", true).reduce((sum, r) => sum + (H[r.kind] ?? 32), 0);
     const height = Math.min(LIST_MAX, this.listHeight ?? LIST_MAX);
     const fixed = total > height;
     const maxScroll = Math.max(0, total - height);
@@ -325,7 +328,7 @@ export default class Picker extends View {
             this.listHeight = size.height / (settings().zoom as number);
             cx.notify();
           })
-          .h(Math.min(LIST_MAX, total))
+          .h(Math.min(LIST_MAX, tallest))
           .min_h(0)
           .mb(6)
           .when(fixed, (el) =>
