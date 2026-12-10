@@ -16,6 +16,7 @@ import { DEFAULT_COLOR, EMOJI, assignColors } from "./marks.js";
 import { gitWhere, repoName } from "./git.js";
 import type { GitInfo } from "./git.js";
 import { spaceLocations, spaceTree } from "./tree.js";
+import { paneCount } from "./panes.js";
 import type { PlacedRow } from "./tree.js";
 
 export interface CoreMachine {
@@ -533,6 +534,7 @@ export class SpaceList {
     const letters = lettersOn();
     const priority = this.prio[w.id];
     const topic = this.topics[w.id];
+    const count = paneCount(w);
     return v_flex()
       .relative()
       .id(`space-${w.id}`)
@@ -586,7 +588,11 @@ export class SpaceList {
             .child(div().min_w(0).truncate().text_color(on ? t.foreground : t.muted).child(emoji && !tree && letters ? w.name.slice(emoji.length).trimStart() : w.name))
             .when(Boolean(priority), el => el.child(div().flex_none().text_size(11.5).font_bold()
               .text_color(PRIORITY_COLORS[priority]).child(priority))))
-          .child(g ? this.gitTail(g, tree && kin, w.name, t) : div().flex_1()),
+          .child(g ? this.gitTail(g, tree && kin, w.name, t) : div().flex_1())
+          // At the row's end, so the counts line up down the list.
+          .when(Boolean(count), el => el.child(h_flex().flex_none().h(15).min_w(15).px(3).justify_center().items_center()
+            .rounded(4).border_1().border_color(t.dim).text_size(10.5).text_color(on ? t.foreground : t.dim)
+            .tooltip(count.tooltip).child(String(count.total)))),
       )
       // Under the name, where the mark and its gap end.
       .when(Boolean(topic), el => el.child(div().pl(tree ? 24 + 22 * tree : letters ? 27 : 24).truncate()
