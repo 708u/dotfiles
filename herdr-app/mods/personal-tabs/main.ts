@@ -45,7 +45,7 @@ export default class Tabs extends View {
     // reaches a shown copy, and unlike the sidebar the tab bar is never hidden.
     if (!checking()) cx.spawn(async (cx) => {
       for (;;) {
-        await runAction(await nextCommand());
+        await runAction(await nextCommand(), cx);
         cx.notify();
       }
     });

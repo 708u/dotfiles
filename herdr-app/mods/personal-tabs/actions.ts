@@ -1,6 +1,9 @@
 import { run, exec, hc, focused, panes, spaces, terminals, shared, notify, checking } from "herdr";
+import type { AsyncContext } from "gpui-kit";
 import type { SpaceInfo } from "herdr";
 import { address, localSpaceId, machineOf } from "./address.js";
+import { build, nextMove, panesOf, reconcile, split } from "./even.js";
+import type { Axis, Leaf, Shape, Tree } from "./even.js";
 
 interface Target {
   pane: string | null;
@@ -16,6 +19,7 @@ interface SplitResult {
 }
 
 const ASCII_SOURCE = "com.google.inputmethod.Japanese.Roman";
+const SHAPES_KEY = "split-shapes";
 const PRIORITIES = ["P1", "P2", "P3"];
 
 // The focused pane, or a given one ("<command>:<pane or terminal>") so tests that make panes stay in a test space.
@@ -99,24 +103,135 @@ async function setPriority(t: Target, value: string | null) {
   }
 }
 
-const ACTIONS: Record<string, (t: Target) => unknown> = {
+// The app doesn't tell a tab's split tree, and sizes alone can't: equal panes fit side by side
+// as well as stacked. So each split through here stores the tree it makes, per tab.
+function loadShapes(): Record<string, Shape> {
+  try {
+    const shapes = JSON.parse(localStorage.getItem(SHAPES_KEY) ?? "{}") as Record<string, Shape>;
+    if (shapes && typeof shapes === "object" && !Array.isArray(shapes)) return shapes;
+  } catch {}
+  return {};
+}
+
+function saveShape(tab: string, shape: Shape) {
+  const open = new Set(spaces().flatMap((s) => s.tabs.map((x) => x.id)));
+  const kept = Object.entries(loadShapes()).filter(([id]) => open.has(id));
+  localStorage.setItem(SHAPES_KEY, JSON.stringify({ ...Object.fromEntries(kept), [tab]: shape }));
+}
+
+const tabPanes = (tab: string) => panes().filter((p) => p.tab === tab);
+
+// A hidden tab's terminals keep their last size, so only the shown tab can be measured.
+const shown = (tab: string) => spaces().some((s) => s.active && s.tabs.some((x) => x.id === tab && x.active));
+
+// Sizes in cells from the panes' terminals; a mod pane or a zoomed one has none to give.
+async function measure(tab: string, machine: string | null): Promise<Map<string, Leaf> | null> {
+  const list = tabPanes(tab);
+  if (!shown(tab) || list.some((p) => !p.terminal || p.zoomed)) return null;
+  const leaves = await Promise.all(list.map(async (p): Promise<Leaf | null> => {
+    const r = await hc(["get", address(p.terminal!, machine), "--json"]);
+    try {
+      const { cols, rows } = JSON.parse(r.stdout) as { cols?: unknown; rows?: unknown };
+      return typeof cols === "number" && typeof rows === "number" ? { pane: p.pane, cols, rows } : null;
+    } catch {
+      return null;
+    }
+  }));
+  return leaves.every((l) => l) ? new Map(leaves.map((l) => [l!.pane, l!])) : null;
+}
+
+interface Measured {
+  tree: Tree;
+  sizes: Map<string, Leaf>;
+}
+
+// The terminals take a split's or a resize's size a moment later: wait until two reads agree
+// and differ from what was there before.
+async function settled(shape: Shape, tab: string, machine: string | null, cx: AsyncContext, before: Tree | null, current: () => boolean): Promise<Measured | null> {
+  const old = JSON.stringify(before);
+  let last = "";
+  for (let i = 0; i < 30 && current() && shown(tab); i++) {
+    await cx.sleep(50);
+    const sizes = await measure(tab, machine);
+    const tree = sizes && build(shape, sizes);
+    const key = JSON.stringify(tree);
+    if (tree && key === last && key !== old) return { tree, sizes: sizes! };
+    last = key;
+  }
+  return null;
+}
+
+// px that pane.resize moves a divider per cell: a guess until a move measures it.
+const pxPerCell: Record<Axis, number> = { x: 7, y: 16 };
+
+const cellsOf = (sizes: Map<string, Leaf>, pane: string, axis: Axis) => {
+  const leaf = sizes.get(pane);
+  return leaf ? (axis === "x" ? leaf.cols : leaf.rows) : 0;
+};
+
+// The latest split per tab: an older pass stops so it doesn't move dividers under the newer one.
+const passes = new Map<string, number>();
+
+async function even(shape: Shape, tab: string, machine: string | null, cx: AsyncContext, current: () => boolean) {
+  let now = await settled(shape, tab, machine, cx, null, current);
+  // One move per divider, with room for the first moves that only measure pxPerCell.
+  for (let i = 0; now && i < 3 * panesOf(shape).length; i++) {
+    const move = nextMove(now.tree);
+    if (!move || !current()) return;
+    const px = Math.round(move.cells * pxPerCell[move.axis]);
+    run("pane.resize", { pane: move.pane, direction: move.direction, px });
+    const next = await settled(shape, tab, machine, cx, now.tree, current);
+    if (!next) return;
+    const grown = cellsOf(next.sizes, move.pane, move.axis) - cellsOf(now.sizes, move.pane, move.axis);
+    if (grown > 0) pxPerCell[move.axis] = px / grown;
+    now = next;
+  }
+}
+
+// Splits like the app's own key, then gives every pane of the tab an equal share. A tab whose
+// splits weren't all made here has no stored tree and is only split.
+async function splitEven(t: Target, direction: "right" | "down", cx: AsyncContext) {
+  const { pane, tab } = t;
+  const before = tab ? tabPanes(tab).map((p) => p.pane) : [];
+  run("pane.split", pane ? { direction, pane } : { direction });
+  if (!pane || !tab) return;
+  let added: string | undefined;
+  for (let i = 0; i < 40 && !added; i++) {
+    await cx.sleep(25);
+    added = tabPanes(tab).find((p) => !before.includes(p.pane))?.pane;
+  }
+  if (!added) return;
+  const known = before.length === 1 ? before[0] : reconcile(loadShapes()[tab] ?? null, before);
+  if (!known) return;
+  const shape = split(known, pane, direction === "right" ? "x" : "y", added);
+  saveShape(tab, shape);
+  const pass = (passes.get(tab) ?? 0) + 1;
+  passes.set(tab, pass);
+  // Not awaited, so the keys after this one don't wait for the panes to even out.
+  even(shape, tab, t.space?.machine ?? null, cx, () => passes.get(tab) === pass)
+    .catch((err) => notify({ title: "split", body: String((err as Error)?.message ?? err), level: "error" }));
+}
+
+const ACTIONS: Record<string, (t: Target, cx: AsyncContext) => unknown> = {
   "last-pane": () => lastPane(),
   "next-pane": (t) => cyclePane(t, 1),
   "prev-pane": (t) => cyclePane(t, -1),
   close: closePane,
+  "split-right": (t, cx) => splitEven(t, "right", cx),
+  "split-down": (t, cx) => splitEven(t, "down", cx),
   yazi,
   zoetrope,
   "priority-none": (t) => setPriority(t, null),
   ...Object.fromEntries(PRIORITIES.map((p) => ["priority-" + p.toLowerCase(), (t: Target) => setPriority(t, p)] as const)),
 };
 
-export async function runAction(command: string) {
+export async function runAction(command: string, cx: AsyncContext) {
   const i = command.indexOf(":");
   const name = i < 0 ? command : command.slice(0, i);
   const fn = ACTIONS[name];
   if (!fn) return;
   try {
-    await fn(target(i < 0 ? undefined : command.slice(i + 1)));
+    await fn(target(i < 0 ? undefined : command.slice(i + 1)), cx);
   } catch (err) {
     notify({ title: name, body: String((err as Error)?.message ?? err), level: "error" });
   }
