@@ -19,8 +19,8 @@ alias grep='grep --color=auto'
 # claude-account で選択したアカウントを、c2 のようにアカウントを明示的に指定していない claude の起動に適用する。
 claude() {
   local f=$HOME/.local/state/claude-account
-  if [[ -z $CLAUDE_SECURESTORAGE_CONFIG_DIR && -s $f ]]; then
-    CLAUDE_SECURESTORAGE_CONFIG_DIR=$HOME/$(<$f) command claude "$@"
+  if [[ -z $CLAUDE_CONFIG_DIR && -s $f ]]; then
+    CLAUDE_CONFIG_DIR=$HOME/$(<$f) command claude "$@"
   else
     command claude "$@"
   fi
