@@ -13,6 +13,7 @@ import type { Props } from "gpui-shell";
 import { basename, filterRows, parseRepoList, pinFirst, repoName } from "./repos.js";
 import type { Repo, Row } from "./repos.js";
 import { machineOf, terminalAddress } from "./address.js";
+import { CLAUDE_SCRIPT } from "./claude.js";
 
 interface Origin {
   machine: string | null;
@@ -31,10 +32,6 @@ interface SpaceNewResult {
   terminal?: string;
   error?: string;
 }
-
-// NOTE: reads the same file as claude-account in zsh/alias.zsh, on the machine the space runs on.
-const CLAUDE_SCRIPT = 'f="$HOME/.local/state/claude-account"; ' +
-  '[ -s "$f" ] && export CLAUDE_SECURESTORAGE_CONFIG_DIR="$HOME/$(cat "$f")"; exec claude';
 
 const PRIORITIES = ["P1", "P2", "P3"];
 // NOTE: keep in step with the priority colors the sidebar draws.
