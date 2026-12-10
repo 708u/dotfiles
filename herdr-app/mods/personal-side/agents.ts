@@ -187,7 +187,7 @@ export class AgentList {
         cx.notify();
       })
       .on_click(() => run("pane.focus", { pane: a.pane }))
-      .child(h_flex().h(30).gap(7).items_center()
+      .child(h_flex().h(28).gap(7).items_center()
         .when(Boolean(pic), el => el.child(div().id(`agent-icon-${a.address}`).flex_none().child(pic)
           .when(members.length > 0 && !forced, icon => icon.on_click(toggle))))
         .child(h_flex().flex_1().min_w(0).items_center().gap(5)
@@ -213,15 +213,15 @@ export class AgentList {
         .when(this.hovered !== a.address, el => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(duration)))
         .child(mark(t, a.status, byPriority && !a.pinned)))
       // Under the title, where the icon and its gap end.
-      .when(Boolean(info), el => el.child(info.mt(-6).mb(5).when(Boolean(pic), line => line.pl(22)).text_size(11)));
+      .when(Boolean(info), el => el.child(info.mt(-5).mb(4).when(Boolean(pic), line => line.pl(22)).text_size(11).line_height("17px")));
   }
 
   subRow(t: Theme, parent: string, { terminal: k, status, lines }: Helper, shown: string, listed: Map<string, Status>, byPriority: boolean) {
     const pic = appIcon(k.program, 14, t);
-    return h_flex().id(`helper-${parent}-${k.address}`).h(26).pl(28).pr(8).rounded(7).flex_none().items_center()
+    return h_flex().id(`helper-${parent}-${k.address}`).h(25).pl(28).pr(8).rounded(7).flex_none().items_center()
       .when(k.address === shown, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).cursor_pointer()
       .on_click(() => run(listed.has(k.address) ? "pane.focus" : "terminal.peek", { terminal: k.address }))
-      .children(lines.map(line => div().self_start().mt(-4).w(9).h(17).mr(4).flex_none()
+      .children(lines.map(line => div().self_start().mt(-4).w(9).h(16.5).mr(4).flex_none()
         .when(Boolean(line), el => el.border_l(1.5).border_color(t.input))
         .when(line === "└" || line === "├", el => el.border_b(1.5).rounded_bl(6))))
       .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
