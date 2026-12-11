@@ -16,6 +16,11 @@
       url = "github:708u/zoetrope/feat/wrap-layout";
       flake = false;
     };
+    # nix で Android SDK パッケージを取得する。SDK の release channel は branch で選択する。
+    android-nixpkgs = {
+      url = "github:tadfisher/android-nixpkgs/stable";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     # 公開してはならない設定は、このリポジトリの外に置かれている
     # この input は空のスタブを指しており、`DOTFILES_PRIVATE_FLAKE` が設定されている場合のみ、`make apply` がそれを private flake に置き換える
     private.url = "path:./nix/private-stub";

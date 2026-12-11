@@ -1,6 +1,7 @@
 { ... }:
 {
   imports = [
+    ./android.nix
     ./packages.nix
     ./git.nix
     ./mise.nix
