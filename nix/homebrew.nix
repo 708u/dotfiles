@@ -60,6 +60,7 @@
     ];
 
     masApps = {
+      Amphetamine = 937984704;
       Numbers = 409203825;
       LINE = 539883307;
       Slack = 803453959;
