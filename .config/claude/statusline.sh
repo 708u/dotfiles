@@ -126,7 +126,6 @@ else
 fi
 
 # Build progress bar
-BRIGHT_GREEN='\033[92m'
 BAR_WIDTH=10
 FILLED=$((used * BAR_WIDTH / 100))
 EMPTY=$((BAR_WIDTH - FILLED))
