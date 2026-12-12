@@ -55,7 +55,6 @@ export class UsageList {
   declare refreshing: boolean;
   declare forcing: boolean;
   declare shown: boolean;
-  declare timer: Task | null;
   declare dir: string;
   declare height: number;
   declare opening: Task | null;
@@ -69,19 +68,13 @@ export class UsageList {
     this.start(cx);
   }
 
-  // Polling stops while the window is hidden; render starts it again.
+  // Render may not run when the window comes back, so the timer never stops: it only skips
+  // polls while the window is hidden.
   start(cx: Context) {
-    this.timer?.cancel();
-    this.timer = null;
     this.load(cx, false);
     if (checking()) return;
-    this.timer = cx.timer.every(60000, (cx) => {
-      if (window()?.visible === false) {
-        this.timer?.cancel();
-        this.timer = null;
-        return;
-      }
-      this.load(cx, false);
+    cx.timer.every(60000, (cx) => {
+      if (window()?.visible !== false) this.load(cx, false);
     });
   }
 
@@ -112,10 +105,6 @@ export class UsageList {
         cx.notify();
       }
     });
-  }
-
-  running() {
-    return Boolean(this.timer);
   }
 
   // The block takes the height of what it shows, at any zoom and in the rail.

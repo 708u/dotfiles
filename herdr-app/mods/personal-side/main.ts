@@ -192,7 +192,6 @@ export default class SheetSide extends View {
       case "agents": return this.agents ? this.agentList(t, narrow) : div().size_full();
       case "usage":
         if (!this.usage) return div().size_full();
-        if (!this.usage.running() && window()?.visible) this.usage.start(cx);
         return this.usage.render(t, narrow);
       case "status":
         if (!this.machine) return div().size_full();
