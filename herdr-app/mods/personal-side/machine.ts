@@ -59,19 +59,15 @@ export class MachineStats {
     return this.cache.get(this.machine) ?? EMPTY;
   }
 
-  // Polling stops while the window is hidden; render starts it again.
+  // Render may not run when the window comes back, so the timer never stops: it only skips
+  // polls while the window is hidden.
   start(cx: Context) {
     this.timer?.cancel();
     this.timer = null;
     if (checking()) return;
     this.load(cx);
     this.timer = cx.timer.every(INTERVAL, (cx) => {
-      if (window()?.visible === false) {
-        this.timer?.cancel();
-        this.timer = null;
-        return;
-      }
-      this.load(cx);
+      if (window()?.visible !== false) this.load(cx);
     });
   }
 
@@ -95,10 +91,6 @@ export class MachineStats {
       if (seq === this.seq) this.failed = !stats;
       cx.notify();
     });
-  }
-
-  running() {
-    return Boolean(this.timer);
   }
 
   palette(t: Theme): Palette {

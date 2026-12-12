@@ -195,7 +195,6 @@ export default class SheetSide extends View {
         return this.usage.render(t, narrow);
       case "status":
         if (!this.machine) return div().size_full();
-        if (!this.machine.running() && window()?.visible) this.machine.start(cx);
         return this.machine.render(t, cx);
       default:
         if (this.spaces?.persist) this.trackPane();
