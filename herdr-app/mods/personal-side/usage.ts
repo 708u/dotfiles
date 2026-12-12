@@ -20,6 +20,10 @@ const BLOCK = "sidebar-usage";
 // Long enough that a pointer passing over the lines doesn't open the card.
 const HOVER_DELAY = 400;
 const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+// Longer than a load takes with every exec at its timeout, so a load still running after this is lost.
+const LOST = 180000;
+// A refresh shows as running at least this long, so a click visibly does something.
+const MIN_BUSY = 800;
 
 // NOTE: statusline.sh names the cache after the config folder, without its leading dot.
 const cacheName = (account: Account) => `limits-${(account.dir ?? ".claude").replace(/^\./, "")}.tsv`;
@@ -54,6 +58,8 @@ export class UsageList {
   declare accounts: AccountState[];
   declare refreshing: boolean;
   declare forcing: boolean;
+  declare generation: number;
+  declare startedAt: number;
   declare shown: boolean;
   declare dir: string;
   declare height: number;
@@ -64,6 +70,8 @@ export class UsageList {
     this.accounts = ACCOUNTS.map((account): AccountState => ({ ...account, limits: parse(null), failed: false, profile: null }));
     this.refreshing = false;
     this.forcing = false;
+    this.generation = 0;
+    this.startedAt = 0;
     this.shown = false;
     this.start(cx);
   }
@@ -78,11 +86,16 @@ export class UsageList {
     });
   }
 
-  // Shows the cache first: a refresh runs Claude Code and takes seconds.
+  // Shows the cache first: a refresh runs Claude Code and takes seconds. A click takes over from a
+  // poll still running, and only the latest load clears the state, so a lost one can't block the rest.
   load(cx: Context, force: boolean) {
-    if (this.refreshing) return;
+    const started = Date.now();
+    const lost = started - this.startedAt > LOST;
+    if (this.refreshing && !lost && (!force || this.forcing)) return;
+    const generation = ++this.generation;
     this.refreshing = true;
     this.forcing = force;
+    this.startedAt = started;
     cx.notify();
     cx.spawn(async (cx) => {
       try {
@@ -100,9 +113,12 @@ export class UsageList {
         }));
         await read();
       } finally {
-        this.refreshing = false;
-        this.forcing = false;
-        cx.notify();
+        if (force) await cx.sleep(Math.max(0, MIN_BUSY - (Date.now() - started)));
+        if (generation === this.generation) {
+          this.refreshing = false;
+          this.forcing = false;
+          cx.notify();
+        }
       }
     });
   }
@@ -157,7 +173,7 @@ export class UsageList {
     const rows = v_flex().id("sheet-usage-summary").relative().w_full().min_w(0).px(8).py(5).gap(6)
         .border_1().border_color(this.shown ? t.border : "#00000000")
         .map(el => this.shown ? el.rounded_b(10) : el.rounded(7))
-        .whitespace_nowrap().cursor_pointer().when(cover, el => el.bg(t.hover))
+        .whitespace_nowrap().map(el => busy ? el.cursor_not_allowed() : el.cursor_pointer()).when(cover, el => el.bg(t.hover))
         .on_size_change(({ width }) => { this.width = Math.round(width / (settings().zoom as number)); })
         .on_hover((hovered, cx) => this.hover(hovered, cx))
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => this.load(cx, true))
