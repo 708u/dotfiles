@@ -163,6 +163,9 @@ IFS=$'\t' read -r cache_warm cache_expires < <(echo "$input" | jq -r '
 # Worktree
 worktree_name=$(echo "$input" | jq -r '.worktree.name // empty')
 
+# Claude Code はデフォルトアカウントの状態を、設定フォルダの中ではなくその隣に保存する。
+account=$(jq -r '.oauthAccount.emailAddress // empty | sub("@.*"; "")' "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json" 2>/dev/null)
+
 # Line 1: repo, context bar, worktree
 line1=("$display_repo")
 line1+=("${BAR} ${used}% (${total_fmt} / ${ctx_fmt})")
@@ -243,6 +246,7 @@ format_reset() {
 }
 
 # Line 2 (続き): rate limits
+[[ -n "$account" ]] && line2+=("${account}")
 line2+=("${DIM}5h${RESET} $(format_pct "$five_h")$(format_reset "$five_h_reset")")
 line2+=("${DIM}7d${RESET} $(format_pct "$seven_d")$(format_reset "$seven_d_reset")")
 line2+=("${DIM}fable${RESET} $(format_pct "$fable")$(format_reset "$fable_reset")")
