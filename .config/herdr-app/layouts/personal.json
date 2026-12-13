@@ -464,13 +464,5 @@
     12,
     16
   ],
-  "preview": "mods/sheet-tabs/preview.svg",
-  "floating": [
-    {
-      "id": "xr-export",
-      "content": {
-        "mod": "xr-export"
-      }
-    }
-  ]
+  "preview": "mods/sheet-tabs/preview.svg"
 }
