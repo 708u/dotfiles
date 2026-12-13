@@ -38,6 +38,15 @@ claude-account() {
   if [[ -s $f ]]; then print "account: $(<$f)"; else print 'account: default'; fi
 }
 
+# codex
+# hc terminal では、共有 app-server を使わずに codex を起動し、hook がその terminal の HC_TERMINAL_ID を受け取るようにする。queue、remote-control、agents、app-server は共有 app-server で動作するため、変更せずそのまま渡す。
+codex() {
+  if [[ -n $HC_TERMINAL_ID && -z ${(M)@:#(queue|remote-control|agents|app-server|--remote|--remote=*|--no-daemon)} ]]; then
+    set -- --no-daemon "$@"
+  fi
+  command codex "$@"
+}
+
 # twig
 cdw() {
   local _target=$(twig list -q | fzf)
