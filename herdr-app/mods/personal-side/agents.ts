@@ -3,7 +3,7 @@ import type { ClickEvent, Color, Context } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, hc, run, shared, setAgentOrder, window, layoutOptions } from "herdr";
 import type { AgentInfo, Program, Status } from "herdr";
-import { claudeDetail, isClaude } from "./rows.js";
+import { claudeDetail, isClaude, isCodex } from "./rows.js";
 import type { CoreTerminal, Theme } from "./rows.js";
 import { age, labelsFor } from "./titles.js";
 import type { AgentLabel } from "./titles.js";
@@ -175,8 +175,8 @@ export class AgentList {
     const full = byPriority || a.pinned;
     const title = full ? a.space_name || label : detail ?? (/^\d+$/.test(label) ? a.program?.name || label : label);
     const helperStatus = members.reduce<string>((top, kid) => urgency(kid.status) > urgency(top) ? kid.status : top, null);
-    // Claude Code's statusline and hooks put these on its terminal's labels.
-    const info = isClaude(a) ? claudeDetail(t, labels ?? {}) : null;
+    // Claude Code's statusline and hooks, and the herdr-codex plugin's hooks in Codex, put these on the terminal's labels.
+    const info = isClaude(a) || isCodex(a) ? claudeDetail(t, labels ?? {}) : null;
     return v_flex().id(`agent-${a.address}`).px(8).rounded(7).flex_none()
       .when(a.focused, el => el.bg(t.selected))
       .hover(s => s.bg(t.hover)).cursor_pointer()

@@ -23,6 +23,7 @@ export interface CoreTerminal extends TerminalSelectionState {
 }
 
 export const isClaude = (a: Pick<AgentInfo, "program" | "app">) => a?.program?.key === "claude" || a?.app === "claude-code";
+export const isCodex = (a: Pick<AgentInfo, "program" | "app">) => a?.program?.key === "codex" || a?.app === "codex";
 
 // Labels every terminal of the space, so the priority holds whichever of them the space is read from;
 // null clears it.
