@@ -197,6 +197,18 @@ claude plugin marketplace add \
 claude plugin install format-on-edit@format-on-edit
 ```
 
+## Codex プラグイン (手動セットアップ)
+
+`make apply` は以下のプラグインをインストールしない。
+
+herdr-codex プラグインは、Codex がターミナル自身のプロセスでフックを実行する場合にのみラベルを設定する。そのため、`zsh/alias.zsh` の `codex` 関数は hc ターミナルで `--no-daemon` を追加する。
+
+```bash
+# herdr-app のサイドバーに、Codex セッションのモデル、effort、コンテキストの使用率、ブランチを表示する。
+codex plugin marketplace add ./.config/claude/plugins/herdr-codex
+codex plugin add herdr-codex@herdr-codex
+```
+
 ## 708uServer (手動セットアップ)
 
 `batt` の daemon は root で起動する必要があり、

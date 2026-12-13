@@ -1,0 +1,5 @@
+{
+  "name": "herdr-codex",
+  "version": "0.1.0",
+  "description": "herdr-app のサイドバーに、Codex セッションのモデル、effort、コンテキストの使用率、ブランチを表示する。"
+}

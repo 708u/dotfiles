@@ -1,0 +1,15 @@
+{
+  "name": "herdr-codex",
+  "owner": {
+    "name": "708u",
+    "url": "https://github.com/708u"
+  },
+  "plugins": [
+    {
+      "name": "herdr-codex",
+      "source": "./",
+      "description": "herdr-app のサイドバーに、Codex セッションのモデル、effort、コンテキストの使用率、ブランチを表示する。",
+      "version": "0.1.0"
+    }
+  ]
+}
