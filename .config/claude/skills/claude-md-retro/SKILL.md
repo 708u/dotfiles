@@ -56,17 +56,6 @@ project の CLAUDE.md。次のチェックリストで欠陥を洗い出す。
 - ファイル自身が違反している実行不能なルール (例: 形容詞の全面禁止)
 - 他所の識別子への結合が陳腐化 (tool 名・CI ジョブ名の改名で無効化)
 - 一回性の手順が常駐している (毎 session の context を浪費。memory へ)
-- markdownlint 違反。行長は byte でなく文字数で検証する:
-
-```bash
-perl -CSD -ne '
-print "$ARGV:$.: ", length($_)-1, "\n" if length($_) > 81;
-close ARGV if eof
-' <対象ファイル>
-```
-
-awk の `length` は byte 数を返し、日本語で誤検知するため perl を使う。
-
 - harness の現行動作と矛盾する前提 (廃止された tool・API への言及)
 - 節の内容と所属セクションの不一致 (git 操作の節が別セクションにある等)
 
