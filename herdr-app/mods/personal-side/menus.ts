@@ -3,7 +3,7 @@ import type { Context, FocusHandle } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { closeOverlay, exec, keys, machines, openOverlay, panes, props, run, setShared, shared, spaces, terminals, window } from "herdr";
 import type { SpaceInfo } from "herdr";
-import { coreMachines, markFill } from "./spaces.js";
+import { localMachineName, coreMachines, markFill } from "./spaces.js";
 import type { CoreMachine } from "./spaces.js";
 import { DEFAULT_COLOR, PALETTE } from "./marks.js";
 import { place } from "./tree.js";
@@ -77,7 +77,7 @@ export class SidebarMenu {
     }
     return [
       ...[...next].map(([name, space]) => ({
-        label: name ?? "This computer", icon: name ? "server" : "monitor", checked: name === active,
+        label: name ?? localMachineName(), icon: name ? "server" : "monitor", checked: name === active,
         action: () => {
           close();
           if (space) run("space.select", { id: space.id });

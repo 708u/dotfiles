@@ -1,13 +1,13 @@
 import { View, div, image } from "gpui-kit";
 import type { AsyncContext, ClickEvent, Context, Element } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { agents, checking, focused, keys, layout, openOverlay, props, run, setShared, shared, spaces, theme, updates, window } from "herdr";
+import { exec, agents, checking, focused, keys, layout, openOverlay, props, run, setShared, shared, spaces, theme, updates, window } from "herdr";
 import { AgentList, groupedBySpace } from "./agents.js";
 import { SidebarMenu, icon } from "./menus.js";
 import { formatShortcut } from "./shortcut.js";
 import type { SideProps } from "./menus.js";
 import type { Theme } from "./rows.js";
-import { SpaceList } from "./spaces.js";
+import { SpaceList, localMachineName } from "./spaces.js";
 import { UsageList } from "./usage.js";
 import { MachineStats } from "./machine.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, sidebarMode, rememberWidth, toggleSidebar } from "./sidebar.js";
@@ -31,6 +31,15 @@ export default class SheetSide extends View {
     this.part = options?.part ?? "spaces";
     const persist = !checking();
     if (this.part === "spaces") {
+      if (persist) {
+        void exec("hostname", ["-s"]).then(result => {
+          const name = result.stdout.trim();
+          if (result.code === 0 && name) {
+            setShared("personal-side.hostname", name);
+            cx.notify();
+          }
+        }).catch(() => {});
+      }
       this.spaces = new SpaceList(cx, persist);
       this.scroll = ScrollHandle.new();
       // A hidden sidebar may not render, so a timer keeps the pane history current too.
@@ -103,7 +112,7 @@ export default class SheetSide extends View {
 
   footer(t: Theme, narrow: boolean) {
     const machine = spaces().find(s => s.active)?.machine ?? null;
-    const label = machine ?? "This computer";
+    const label = machine ?? localMachineName();
     const openMachines = () => openOverlay({ mod: "personal-side", kind: "popup", width: 220, height: 320,
       props: { menu: "machines" } });
     const settings = this.button(t, "sheet-settings", "settings", "Settings", () => run("app.settings"))

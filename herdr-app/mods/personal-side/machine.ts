@@ -1,3 +1,4 @@
+import { localMachineName } from "./spaces.js";
 import { div } from "gpui-kit";
 import type { Color, Context, Task } from "gpui-kit";
 import { h_flex } from "gpui-base";
@@ -120,7 +121,7 @@ export class MachineStats {
       .when(Boolean(p.background), el => el.bg(p.background))
       .when(this.failed, el => el.opacity(0.6).tooltip("Could not reach it: showing the last values"))
       .child(h_flex().gap(6).items_center().text_color(this.machine ? p.foreground : p.muted)
-        .child(icon(this.machine ? "server" : "monitor", 13)).child(this.machine ?? "This computer"))
+        .child(icon(this.machine ? "server" : "monitor", 13)).child(this.machine ?? localMachineName()))
       .children(this.stats.map(stat => this.stat(p, stat)));
   }
 }
