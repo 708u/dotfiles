@@ -6,6 +6,7 @@
     "cmd-m": "window.minimize",
     "cmd-t": "tab.new",
     "cmd-w": "personal-tabs.close",
+    "cmd-shift-t": "personal-tabs.reopen",
     "ctrl-tab": "tab.next",
     "ctrl-shift-tab": "tab.prev",
     "cmd-shift-]": "tab.next",

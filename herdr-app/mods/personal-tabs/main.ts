@@ -1,8 +1,11 @@
 import { View, div, svg, image } from "gpui-kit";
 import { Button, h_flex, Scrollbar, ScrollHandle } from "gpui-base";
-import { spaces, panes, checking, run, openOverlay, theme, window, shared, setShared, layout, settings, nextCommand } from "herdr";
+import { spaces, panes, terminals, machines, checking, run, openOverlay, theme, window, shared, setShared, layout, settings, nextCommand } from "herdr";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
-import { runAction } from "./actions.js";
+import { rememberClosed, runAction } from "./actions.js";
+import { address } from "./address.js";
+import { diff, snapshot } from "./closed.js";
+import type { SpaceSnap } from "./closed.js";
 import { findNode } from "./layout-node.js";
 import { label } from "./label.js";
 import { inkOn, mix } from "./color.js";
@@ -36,9 +39,11 @@ export default class Tabs extends View {
   declare selected: string;
   declare selectedIndex: number;
   declare rowWidth: number;
+  declare tracked: SpaceSnap[] | null;
 
   init(_props: Props, cx: AsyncContext) {
     this.pressed = null;
+    this.tracked = null;
     this.scroll = ScrollHandle.new();
     this.swipe = { acc: 0, steps: 0, at: 0, last: 0 };
     // keys.json and the palette send personal-tabs.<action> here: a mod command only
@@ -49,6 +54,24 @@ export default class Tabs extends View {
         cx.notify();
       }
     });
+  }
+
+  // Live data has no event for a closed tab, so each render compares the spaces with the previous ones.
+  trackClosed() {
+    const labels = new Map(terminals().map((k) => [k.address as string, (k.labels ?? {}) as Record<string, string>]));
+    const next = snapshot(spaces(), panes(), (terminal, machine) => {
+      const l = labels.get(address(terminal, machine));
+      return l ? { session: l["cc.session"] || null, transcript: l["cc.transcript"] || null } : null;
+    }, this.tracked ?? []);
+    if (!this.tracked) {
+      this.tracked = next;
+      return;
+    }
+    const states = machines();
+    const ready = (m: string | null) => (states.find((x) => x.name === m)?.layout ?? (m === null ? "ready" : "unavailable")) === "ready";
+    const { closed, kept } = diff(this.tracked, next, ready);
+    if (closed.length > 0) rememberClosed(closed);
+    this.tracked = kept;
   }
 
   savePanel(space: string, value: string | null) {
@@ -145,6 +168,7 @@ export default class Tabs extends View {
   }
 
   render(cx: Context) {
+    if (!checking()) this.trackClosed();
     const t = theme() as Record<string, Color>;
     const space = spaces().find(p => p.active);
     const shown = space?.tabs ?? [];

@@ -22,6 +22,11 @@
       "words": "cycle"
     },
     {
+      "title": "Reopen closed tab or space",
+      "command": "personal-tabs.reopen",
+      "words": "restore undo closed recent resume claude"
+    },
+    {
       "title": "Open yazi",
       "command": "personal-tabs.yazi",
       "words": "files file manager"
