@@ -7,8 +7,8 @@ import { parse, rateColor, resetAt, resetIn } from "./limits.js";
 import type { Limit } from "./limits.js";
 
 interface Account { label: string; dir: string | null }
-interface Profile { email: string | null; plan: string | null }
-interface OAuthAccount { email?: string | null; type?: string | null }
+interface Profile { email: string | null; plan: string | null; uuid: string | null }
+interface OAuthAccount { email?: string | null; type?: string | null; uuid?: string | null }
 interface AccountState extends Account { limits: Limit[]; failed: boolean; profile: Profile | null }
 
 // Each Claude Code account is a CLAUDE_CONFIG_DIR under HOME; null is the default one.
@@ -27,6 +27,7 @@ const MIN_BUSY = 800;
 
 // NOTE: statusline.sh names the cache after the config folder, without its leading dot.
 const cacheName = (account: Account) => `limits-${(account.dir ?? ".claude").replace(/^\./, "")}.tsv`;
+const folder = (account: Account) => `~/${account.dir ?? ".claude"}`;
 // Claude Code keeps the default account's state beside its folder, not inside it.
 const stateFile = (account: Account) => account.dir ? `${home()}/${account.dir}/.claude.json` : `${home()}/.claude.json`;
 
@@ -47,11 +48,11 @@ function refresh(account: Account, force: boolean) {
 
 // The sign-in's plan and email, as "/status" shows them.
 async function profile(account: Account): Promise<Profile | null> {
-  const r = await exec("jq", ["-c", ".oauthAccount // {} | {email: .emailAddress, type: .organizationType}", stateFile(account)]);
+  const r = await exec("jq", ["-c", ".oauthAccount // {} | {email: .emailAddress, type: .organizationType, uuid: .accountUuid}", stateFile(account)]);
   if (r.code !== 0) return null;
-  const { email, type } = JSON.parse(r.stdout) as OAuthAccount;
+  const { email, type, uuid } = JSON.parse(r.stdout) as OAuthAccount;
   const plan = type?.replace(/^claude_/, "").replace(/^./, c => c.toUpperCase()) ?? null;
-  return { email: email ?? null, plan };
+  return { email: email ?? null, plan, uuid: uuid ?? null };
 }
 
 export class UsageList {
@@ -123,6 +124,17 @@ export class UsageList {
     });
   }
 
+  // Claude Code can move a folder's sign-in to another account, and then two lines show the same usage.
+  sharing(account: AccountState) {
+    const uuid = account.profile?.uuid;
+    return uuid ? this.accounts.find(other => other !== account && other.profile?.uuid === uuid) ?? null : null;
+  }
+
+  sharedNote(account: AccountState) {
+    const other = this.sharing(account);
+    return other ? `${folder(account)} and ${folder(other)} are signed in to the same account` : null;
+  }
+
   // The block takes the height of what it shows, at any zoom and in the rail.
   fit(height: number) {
     const px = Math.ceil(height / (settings().zoom as number));
@@ -178,8 +190,9 @@ export class UsageList {
         .on_hover((hovered, cx) => this.hover(hovered, cx))
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => this.load(cx, true))
         .children(this.accounts.map((account) => h_flex().gap(6).items_start()
-          .child(div().flex_1().min_w(0).truncate().text_color(account.failed ? t.blocked : t.muted)
-            .child(account.profile?.email?.replace(/@.*/, "") ?? account.label))
+          .child(h_flex().flex_1().min_w(0).gap(4).text_color(account.failed || this.sharing(account) ? t.blocked : t.muted)
+            .child(div().min_w(0).truncate().child(account.profile?.email?.replace(/@.*/, "") ?? account.label))
+            .when(this.sharing(account) !== null, el => el.child(div().flex_none().child("same"))))
           .children(account.limits.map((limit, j) => this.column(t, limit, widths[j])))
           .when(cover, el => el.opacity(0.15))))
         .when(cover, el => el.child(label));
@@ -210,6 +223,7 @@ export class UsageList {
 
   account(t: Theme, account: AccountState, i: number) {
     const p = account.profile;
+    const shared = this.sharedNote(account);
     return v_flex().gap(9).py(10).when(i > 0, el => el.border_t(1).border_color(t.border))
       .child(h_flex().id(`usage-account-${i}`).gap(7).items_center().whitespace_nowrap()
         .when(account.failed, el => el.tooltip("Could not refresh: showing the last values"))
@@ -219,6 +233,7 @@ export class UsageList {
           .text_size(11).text_color(t.muted).child(p.plan)))
         .child(div().flex_1().min_w(0).truncate().text_right().text_size(11.5)
           .text_color(account.failed ? t.blocked : t.dim).child(p?.email ?? account.label)))
+      .when(shared !== null, el => el.child(div().text_size(11.5).text_color(t.blocked).child(shared)))
       .children(account.limits.map((limit, j) => this.limitRow(t, `usage-${i}-${j}`, limit)));
   }
 
@@ -230,7 +245,7 @@ export class UsageList {
       .children(this.accounts.map((account, i) => {
         const known = account.limits.filter(l => l.pct !== null);
         const top = known.length ? Math.max(...known.map(l => l.pct)) : null;
-        const tip = [account.profile?.email ?? account.label, ...account.limits.map(l => `${l.label} ${l.pct === null ? "-" : `${l.pct}%`}`)].join(" · ");
+        const tip = [account.profile?.email ?? account.label, ...(this.sharing(account) ? ["same account"] : []), ...account.limits.map(l => `${l.label} ${l.pct === null ? "-" : `${l.pct}%`}`)].join(" · ");
         return div().id(`usage-rail-${i}`).tooltip(tip).font_medium()
           .text_color(top === null ? t.dim : rateColor(top)).child(top === null ? "-" : `${top}%`);
       }));
