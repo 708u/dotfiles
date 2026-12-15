@@ -166,30 +166,24 @@ draft (`--draft`) で作成し、assigneeとreviewerを指定しない。明示�
 
 reviewer の設定 (`--add-reviewer`) は、明示的に指示されたときだけ行う。draft でも依頼の通知は相手に届くため、文面から読み取りにくいときは設定前に確認する。
 
-### PR 作成後の監視
+### PR の変化を待つ
 
-PR を作成するかレビューを依頼した後は、sleep を使ったポーリングではなく `gh event listen` で PR を監視し、イベントが届くたびに処理する。
+github.com 上の pull request に対する変更を待つには、sleep を挟んで `gh pr view` や `gh pr checks` を繰り返し実行する代わりに、`gh event listen` を使用する。`gh event listen` では、review の提出、check suite の完了、head branch への push、merge conflict、さらに pull request の merge、close、reopen、draft と ready for review の切り替えを待つことができる。event type 名は `gh event listen --help` で確認する。ポーリングを行うのは、repository が github.com 上にない場合、account で preview が有効になっていない場合、account の subscription 上限に達している場合など、`gh event listen` を使用できないときだけにする。
 
-- `--resource` に PR の URL を、`--event` にイベントの種類を指定する。待つ対象に合わせて、レビューの送信、マージなどの状態変化、マージコンフリクト、check suite の完了のイベントから選ぶ。
-- このコマンドは最初のイベントを受信すると終了し、`--timeout` に達した場合は終了ステータス 8 で終了する。待ち受けを始める前に発生したイベントは配信されないため、始めた後に一度 PR の現在の状態を確認する。
-- check suite イベントは check suite ごとに送信されるため、各イベントの後に `gh pr checks` ですべてのチェックを確認する。
-- 各イベントの後、PR の現在の状態を確認し、それに応じて対応する。方針の選択や PR の範囲の変更など、レビューコメントやコンフリクトに関して判断が必要な場合は、ユーザーに確認する。それ以外の場合は、対応したうえで、実施した内容を PR に返信する。マージを依頼されている場合は、PR が承認された後にブランチを更新して auto-merge を有効にする。
-- リスナーをバックグラウンドのシェルのタスクとして実行し、ユーザーと自分が作業を続けられるよう、すぐにターンを終了する。代わりに REPL スクリプト内でリスナーを待つと、ターンが終了せず、session は事実上フォアグラウンドのままになる。
-- タスクの終了が通知になるため、イベントが届いたらタスクを終了させる。通知を受けたら、PR の現在の状態を取得して対応し、タスクを再び開始する。
-- REPL スクリプトは 2 時間で停止する。シェルのタスク内でタイムアウトするたびにリスナーを再起動し、時間経過で監視が停止しないようにする。
+PR を作成したり review を依頼したりした後は、この方法で PR を監視し、event が届くたびに処理する。
+
+- `--resource` で PR の URL を指定し、`--event` で待機対象に合わせた event type を指定する。`--timeout` は必ず指定する。この command は最初の event の後に終了し、先に timeout に達した場合は status 8 で終了する。
+- stream がアタッチされる前に発生した event は配信されない。アタッチに関する status message が stderr に出力された後、開始前に読み取っていたとしても、PR の現在の状態を一度読み取る。
+- event に含まれるのは変更されたオブジェクトの URL だけであり、同じ event が複数回配信されることもある。各 event の後は、`gh pr view`、`gh pr checks`、または `gh api` で現在の状態を読み取り、event そのものではなくその状態から次のアクションを判断する。
+- 各 check suite は完了時にそれぞれ event を送信する。すべての CI check を待つには、各 event の後に `gh pr checks` を実行し、pending の check がなくなるまで待機を続ける。
+- review comment や conflict で、方針の選択や PR のスコープ変更といった判断が必要な場合は、ユーザーに確認する。そうでなければ、対応して実施内容を PR に返信する。merge を依頼されている場合は、PR が approve された後に branch を更新し、auto-merge を有効にする。
+- listener をバックグラウンドの shell task として実行し、すぐにターンを終了することで、ユーザーと自分が作業を続けられるようにする。代わりに REPL script 内で listener を待機するとターンが終了せず、session が事実上フォアグラウンドに留まってしまう。
+- task の終了が通知の役割を果たすため、event が届いたら task を終了させる。通知を受けたら、PR の現在の状態を読み取って対応し、task を再度開始する。
+- REPL script は 2 時間で停止する。時間が経過しても監視が止まらないよう、timeout するたびに shell task 内で listener を再起動する。
 
 ### PR更新時
 
 PR番号は `gh pr view --json number -q '.number'` で確認する。ブランチ名から推測しない。更新前にユーザーへ確認を取る。
-
-### PR の変化を待つ
-
-github.com 上の pull request の変化を待つには、sleep を挟んで `gh pr view` や `gh pr checks` を繰り返し実行するのではなく、`gh event listen` を使用する。レビューの送信、check suite の完了、head branch への push、マージコンフリクト、pull request のマージ・クローズ・再オープン・draft と ready for review の切り替えを待機できる。イベントタイプ名は `gh event listen --help` で確認する。ポーリングは、リポジトリが github.com 上にない場合、アカウントでプレビューが有効になっていない場合、アカウントがサブスクリプション数の上限に達している場合など、`gh event listen` を使用できないときにのみ行う。
-
-- `--resource` で pull request の URL を、`--event` でイベントタイプを指定する。`--timeout` は必ず指定する。タイムアウトに達すると、コマンドはステータス 8 で終了する。その場合、現在の状態を読み取り、待機を続けるかどうかを判断する。
-- ストリームがアタッチされる前に発生したイベントは配信されない。アタッチに関するステータスメッセージが stderr に出力された後、開始前に読み取っていた場合でも、pull request の現在の状態を一度読み取る。
-- イベントには変更されたオブジェクトの URL のみが含まれ、同じイベントが複数回配信されることがある。各イベントの受信後、`gh pr view`、`gh pr checks`、`gh api` で現在の状態を読み取り、イベントそのものではなくその状態に基づいて次のアクションを決定する。
-- 各 check suite は完了時に独自のイベントを送信する。すべての CI チェックを待つには、各イベントの後に `gh pr checks` を実行し、保留中のチェックがなくなるまで待機を続ける。
 
 ### failしたCIの修正
 
