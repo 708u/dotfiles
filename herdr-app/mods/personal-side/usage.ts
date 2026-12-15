@@ -24,6 +24,8 @@ const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", 
 const LOST = 180000;
 // A refresh shows as running at least this long, so a click visibly does something.
 const MIN_BUSY = 800;
+// How often a hidden window still fetches: each fetch runs Claude Code once an account.
+const HIDDEN_FETCH = 600000;
 
 // NOTE: statusline.sh names the cache after the config folder, without its leading dot.
 const cacheName = (account: Account) => `limits-${(account.dir ?? ".claude").replace(/^\./, "")}.tsv`;
@@ -61,6 +63,7 @@ export class UsageList {
   declare forcing: boolean;
   declare generation: number;
   declare startedAt: number;
+  declare fetchedAt: number;
   declare shown: boolean;
   declare dir: string;
   declare height: number;
@@ -73,23 +76,26 @@ export class UsageList {
     this.forcing = false;
     this.generation = 0;
     this.startedAt = 0;
+    this.fetchedAt = 0;
     this.shown = false;
     this.start(cx);
   }
 
-  // Render may not run when the window comes back, so the timer never stops: it only skips
-  // polls while the window is hidden.
+  // Render may not run when the window comes back, so the timer never stops. While the window is
+  // hidden it still reads what sessions write and fetches less often, so a visibility reported
+  // wrong can't freeze the values.
   start(cx: Context) {
     this.load(cx, false);
     if (checking()) return;
     cx.timer.every(60000, (cx) => {
-      if (window()?.visible !== false) this.load(cx, false);
+      const hidden = window()?.visible === false;
+      this.load(cx, false, !hidden || Date.now() - this.fetchedAt > HIDDEN_FETCH);
     });
   }
 
   // Shows the cache first: a refresh runs Claude Code and takes seconds. A click takes over from a
   // poll still running, and only the latest load clears the state, so a lost one can't block the rest.
-  load(cx: Context, force: boolean) {
+  load(cx: Context, force: boolean, fetch = true) {
     const started = Date.now();
     const lost = started - this.startedAt > LOST;
     if (this.refreshing && !lost && (!force || this.forcing)) return;
@@ -109,6 +115,11 @@ export class UsageList {
         if (checking()) return;
         await Promise.all(this.accounts.map(async account => {
           account.profile = await profile(account).catch((): null => null) ?? account.profile;
+        }));
+        cx.notify();
+        if (!fetch) return;
+        this.fetchedAt = started;
+        await Promise.all(this.accounts.map(async account => {
           const r = await refresh(account, force).catch((): null => null);
           account.failed = r?.code !== 0;
         }));
