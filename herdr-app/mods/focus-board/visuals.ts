@@ -1,0 +1,57 @@
+// The visuals a card can carry. Claude picks a type and fills it; the shape is fixed here.
+import { div } from "gpui-kit";
+import type { Color } from "gpui-kit";
+import { v_flex, h_flex } from "gpui-base";
+import type { Visual } from "./state.js";
+import { withAlpha } from "./color.js";
+
+export type Colors = Record<string, Color>;
+
+interface Look { t: Colors; width: number; font: string; key: string }
+
+export const chip = (label: string, color: Color) => h_flex().h(18).px(6).flex_none().items_center().rounded(5)
+  .bg(withAlpha(color, "26")).text_color(color).text_size(10.5).font_semibold().child(label);
+
+const bullet = (marker: string, body: string, t: Colors) => h_flex().gap(6).items_start().text_size(12.5)
+  .child(div().flex_none().text_color(t.muted).child(marker))
+  .child(div().flex_1().min_w(0).child(body));
+
+export function visual(v: Visual, { t, width, font, key }: Look) {
+  const box = (body: string, border: Color) => div().px(8).py(5).rounded(6).border_1().border_color(border).text_size(12.5).child(body);
+  const connector = (body: string) => div().text_size(11.5).text_color(t.muted).child(body);
+  switch (v.type) {
+    case "flow": {
+      const node = (name: string, i: number) => box(name, i === v.highlight ? t.accent : t.border).when(i === v.highlight, el => el.font_semibold());
+      if (width < 520) return v_flex().gap(3).items_start().children(v.nodes.flatMap((name, i) =>
+        i === 0 ? [node(name, i)] : [connector(`↓ ${v.edges[i - 1]}`.trimEnd()).pl(10), node(name, i)]));
+      return h_flex().gap(6).items_center().children(v.nodes.flatMap((name, i) =>
+        i === 0 ? [node(name, i).flex_1().min_w(0)] : [connector(`${v.edges[i - 1]} →`.trimStart()).flex_none(), node(name, i).flex_1().min_w(0)]));
+    }
+    case "compare": {
+      const side = v.options.length === 2 && width >= 320;
+      const options = v.options.map(o => v_flex().gap(3).p(8).rounded(6).border_1().border_color(o.chosen ? t.accent : t.border)
+        .when(side, el => el.flex_1().min_w(0))
+        .child(h_flex().gap(6).items_center()
+          .child(div().flex_1().min_w(0).text_size(12.5).font_semibold().child(o.name))
+          .when(o.chosen, el => el.child(chip("Chosen", t.accent))))
+        .children(o.points.map(p => bullet("•", p, t).text_color(t.muted))));
+      return (side ? h_flex().items_start() : v_flex()).gap(8).children(options);
+    }
+    case "change": {
+      const before = box(v.before, t.border).text_color(t.muted), after = box(v.after, t.input).text_color(t.foreground);
+      if (width < 420) return v_flex().gap(3).items_start().child(before).child(connector("↓").pl(10)).child(after);
+      return h_flex().gap(6).items_center().child(before.flex_1().min_w(0)).child(connector("→").flex_none()).child(after.flex_1().min_w(0));
+    }
+    case "list":
+      return v_flex().gap(3).children(v.items.map((item, i) => bullet(v.ordered ? `${i + 1}.` : "•", item, t)));
+    case "terms":
+      return v_flex().gap(6).children(v.items.map(({ term, meaning }) => v_flex().gap(1).text_size(12.5)
+        .child(div().font_semibold().child(term))
+        .child(div().text_color(t.muted).child(meaning))));
+    case "code":
+      // Lines keep their shape and scroll sideways instead of wrapping.
+      return v_flex().id(`code-${key}`).p(8).rounded(6).border_1().border_color(t.border).bg(t.raised)
+        .overflow_x_scrollbar().font_family(font).text_size(12)
+        .children(v.text.split("\n").map(line => div().whitespace_nowrap().child(line || " ")));
+  }
+}

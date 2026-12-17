@@ -393,6 +393,16 @@
                               "bare": true
                             }
                           }
+                        },
+                        {
+                          "id": "focus",
+                          "type": "block",
+                          "content": {
+                            "mod": "focus-board",
+                            "props": {
+                              "bare": true
+                            }
+                          }
                         }
                       ],
                       "active": "files"
