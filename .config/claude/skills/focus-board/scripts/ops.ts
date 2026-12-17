@@ -14,7 +14,7 @@ export type Visual =
   | { type: "code"; lang: string; text: string };
 
 export interface Card { id: number; role: Role; title: string; note: string | null; visual: Visual | null }
-export interface Thread { id: string; title: string; status: Status; outcome: string | null; cards: Card[] }
+export interface Thread { id: string; title: string; status: Status; outcome: string | null; options: string[]; cards: Card[] }
 export interface Board { version: 1; title: string; rev: number; next_card: number; threads: Thread[] }
 
 export const LIMITS = {
@@ -25,6 +25,7 @@ export const LIMITS = {
     "wait.ask": 80,
     "resolve.outcome": 80,
     "drop.reason": 80,
+    "wait.option": 32,
     "card.title": 72,
     "card.note": 160,
     "flow.node": 24,
@@ -39,6 +40,7 @@ export const LIMITS = {
     "code.line": 56,
   },
   count: {
+    "wait.options": [2, 4],
     "flow.nodes": [2, 5],
     "compare.options": [2, 3],
     "compare.points": [1, 3],
@@ -63,7 +65,7 @@ const FIELDS: Record<string, string[]> = {
   thread: ["id", "title"],
   focus: ["id"],
   card: ["thread", "role", "title", "note", "visual"],
-  wait: ["id", "ask"],
+  wait: ["id", "ask", "options"],
   resolve: ["id", "outcome"],
   drop: ["id", "reason"],
   reopen: ["id"],
@@ -118,6 +120,7 @@ export function fromJSON(value: unknown): Board | null {
       title: t.title,
       status: STATUSES.includes(t.status as Status) ? t.status as Status : "open",
       outcome: typeof t.outcome === "string" ? t.outcome : null,
+      options: Array.isArray(t.options) ? t.options.filter((o): o is string => typeof o === "string") : [],
       cards,
     }];
   });
@@ -267,6 +270,18 @@ function visual(check: Check, value: unknown): Visual | null {
   return null;
 }
 
+// Answers the panel offers as buttons on a waiting thread. Leaving them out clears the old ones.
+function choices(check: Check, value: unknown): string[] {
+  if (value === undefined || value === null) return [];
+  const seen = new Set<string>();
+  return check.list("wait.options", value, "wait.options").map((option, i) => {
+    const text = check.text(`wait.options[${i}]`, option, "wait.option");
+    if (text !== null && seen.has(text)) check.fail(`wait.options[${i}]`, `${JSON.stringify(text)} が重複しています`);
+    seen.add(text);
+    return text;
+  });
+}
+
 const unresolved = (t: Thread) => t.status === "open" || t.status === "active" || t.status === "waiting";
 
 // Applies every operation to a copy. The caller writes the result only when errors is empty.
@@ -310,7 +325,7 @@ export function applyOps(input: Board, ops: unknown): { board: Board; errors: st
         apply(() => {
           const thread = board.threads.find(t => t.id === id);
           if (thread) thread.title = title;
-          else board.threads.push({ id: id as string, title, status: "open", outcome: null, cards: [] });
+          else board.threads.push({ id: id as string, title, status: "open", outcome: null, options: [], cards: [] });
         });
         break;
       }
@@ -323,6 +338,7 @@ export function applyOps(input: Board, ops: unknown): { board: Board; errors: st
           for (const t of board.threads) if (t.status === "active") t.status = "open";
           thread.status = "active";
           thread.outcome = null;
+          thread.options = [];
         });
         break;
       }
@@ -332,9 +348,11 @@ export function applyOps(input: Board, ops: unknown): { board: Board; errors: st
         const field = { wait: "ask", resolve: "outcome", drop: "reason" }[name];
         const thread = find("id", op.id);
         const outcome = check.text(`${name}.${field}`, op[field], `${name}.${field}` as WidthKey);
+        const options = name === "wait" ? choices(check, op.options) : [];
         apply(() => {
           thread.status = ({ wait: "waiting", resolve: "done", drop: "dropped" } as const)[name];
           thread.outcome = outcome;
+          thread.options = options;
         });
         break;
       }
@@ -343,6 +361,7 @@ export function applyOps(input: Board, ops: unknown): { board: Board; errors: st
         apply(() => {
           thread.status = "open";
           thread.outcome = null;
+          thread.options = [];
         });
         break;
       }
@@ -383,6 +402,7 @@ export function summary(board: Board, withCards: boolean): string {
   for (const status of ORDER) {
     for (const t of board.threads.filter(t => t.status === status)) {
       lines.push(`${t.status.padEnd(7)} ${t.id}  ${t.title}${t.outcome ? `  → ${t.outcome}` : ""}  (cards ${t.cards.length})`);
+      if (t.options.length) lines.push(`  options: ${t.options.join(" | ")}`);
       if (withCards) for (const c of t.cards) lines.push(`  #${c.id} ${c.role}: ${c.title}`);
     }
   }

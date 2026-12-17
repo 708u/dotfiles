@@ -62,6 +62,37 @@ describe("threads", () => {
   });
 });
 
+describe("options", () => {
+  test("wait stores options and the summary shows them", () => {
+    const board = ok([{ op: "wait", id: "a", ask: "どちら?", options: ["A にする", "B にする"] }], base());
+    expect(board.threads[0].options).toEqual(["A にする", "B にする"]);
+    expect(summary(board, false)).toContain("waiting a  A  → どちら?  (cards 0)\n  options: A にする | B にする");
+  });
+
+  test("other status changes and a wait without options clear them", () => {
+    const waiting = () => ok([{ op: "wait", id: "a", ask: "?", options: ["x", "y"] }], base());
+    expect(ok([{ op: "wait", id: "a", ask: "?" }], waiting()).threads[0].options).toEqual([]);
+    for (const op of [{ op: "focus", id: "a" }, { op: "resolve", id: "a", outcome: "x" }, { op: "drop", id: "a", reason: "x" }, { op: "reopen", id: "a" }]) {
+      expect(ok([op], waiting()).threads[0].options).toEqual([]);
+    }
+  });
+
+  test("checks count, width, newlines and duplicates", () => {
+    const wait = (options: unknown) => run([{ op: "wait", id: "a", ask: "?", options }], base()).errors;
+    expect(wait(["x"])).toEqual(["ops[0] wait.options: 個数 1 が下限 2 を下回っています"]);
+    expect(wait(["a", "b", "c", "d", "e"])).toEqual(["ops[0] wait.options: 個数 5 が上限 4 を超えています"]);
+    expect(wait(["x", "あ".repeat(17)])).toEqual(["ops[0] wait.options[1]: 幅 34 が上限 32 を超えています (全角 16 文字まで)"]);
+    expect(wait(["x", "a\nb"])).toEqual(["ops[0] wait.options[1]: 改行を含められません"]);
+    expect(wait(["x", "x"])).toEqual(['ops[0] wait.options[1]: "x" が重複しています']);
+    expect(wait("x")).toEqual(["ops[0] wait.options: 配列で指定してください"]);
+  });
+
+  test("a board written before options existed still loads", () => {
+    const old = { version: 1, title: "t", rev: 1, next_card: 1, threads: [{ id: "a", title: "A", status: "waiting", outcome: "?", cards: [] }] };
+    expect(fromJSON(old).threads[0].options).toEqual([]);
+  });
+});
+
 describe("cards", () => {
   test("numbers cards from next_card", () => {
     const board = ok([
@@ -124,7 +155,7 @@ describe("cards", () => {
 
   test("names unknown fields so a typo isn't silently dropped", () => {
     expect(run([{ op: "wait", id: "a", outcome: "?" }], base()).errors).toEqual([
-      "ops[0] wait.outcome: 未知の項目です (使える項目: id, ask)",
+      "ops[0] wait.outcome: 未知の項目です (使える項目: id, ask, options)",
       "ops[0] wait.ask: 必須の項目です",
     ]);
   });
