@@ -18,6 +18,12 @@ export interface Card { id: number | null; role: Role; title: string; note: stri
 export interface Thread { id: string; title: string; status: Status; outcome: string | null; options: string[]; cards: Card[] }
 export interface Board { title: string; rev: number; threads: Thread[] }
 
+// NOTE: the same rule as the thread id check in the focus-board skill's ops.ts.
+export const THREAD_ID = /^[a-z0-9][a-z0-9-]{0,23}$/;
+// Characters a terminal could read as keys rather than text.
+// oxlint-disable-next-line no-control-regex
+export const CONTROL = /[\x00-\x1f\x7f-\x9f]/;
+
 const STATUSES: Status[] = ["open", "active", "waiting", "done", "dropped"];
 const ROLES: Role[] = ["fact", "idea", "decision", "question", "risk"];
 
@@ -89,7 +95,7 @@ export function normalizeBoard(value: unknown): Board | null {
   let active = false;
   const threads = objects(value.threads).flatMap((raw): Thread[] => {
     const id = text(raw.id), title = text(raw.title);
-    if (!id || !title || seen.has(id)) return [];
+    if (!id || !THREAD_ID.test(id) || !title || seen.has(id)) return [];
     seen.add(id);
     let status: Status = STATUSES.includes(raw.status as Status) ? raw.status as Status : "open";
     // Only one question is "now"; a second active one waits its turn as open.
@@ -98,7 +104,8 @@ export function normalizeBoard(value: unknown): Board | null {
       active = true;
     }
     // Answers to pick only make sense while the thread waits for the person.
-    const options = status === "waiting" ? texts(raw.options) : [];
+    // They're sent to the terminal as typed, so one with a control character is dropped.
+    const options = status === "waiting" ? texts(raw.options).filter(o => !CONTROL.test(o)) : [];
     return [{ id, title, status, outcome: text(raw.outcome), options, cards: objects(raw.cards).map(normalizeCard).filter(Boolean) }];
   });
   return { title: text(value.title) ?? "", rev: Number.isFinite(value.rev) ? value.rev as number : 0, threads };

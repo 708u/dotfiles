@@ -42,6 +42,18 @@ describe("normalizeBoard", () => {
   });
 });
 
+describe("terminal safety", () => {
+  test("drops threads whose id isn't a plain name", () => {
+    const board = normalizeBoard({ threads: [thread("ok-1", "open"), thread("Bad", "open"), thread("a b", "open"), thread("x\x1b", "open")] });
+    expect(board.threads.map(t => t.id)).toEqual(["ok-1"]);
+  });
+
+  test("drops options with control characters", () => {
+    const board = normalizeBoard({ threads: [thread("w", "waiting", { options: ["A", "B\x1b[2J", "C\n", "D\x9b"] })] });
+    expect(board.threads[0].options).toEqual(["A"]);
+  });
+});
+
 describe("options", () => {
   test("keeps string options only on a waiting thread", () => {
     const board = normalizeBoard({ threads: [

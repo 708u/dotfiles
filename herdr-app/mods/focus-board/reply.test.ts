@@ -17,6 +17,20 @@ describe("replyText", () => {
   });
 });
 
+describe("terminal safety", () => {
+  test("removes control characters and turns tabs into one space", () => {
+    expect(replyText({ thread: "a", card: null }, "red\x1b[31m bell\x07 c1\x9b end\tafter \x7f")).toBe("[focus-board thread=a] red[31m bell c1 end after");
+  });
+
+  test("refuses a thread id that isn't a plain name", () => {
+    for (const thread of ["", "Bad", "a b", "a\x1b", "-a", "a".repeat(25)]) expect(replyText({ thread, card: null }, "x")).toBeNull();
+  });
+
+  test("names the card only when its id is a positive integer", () => {
+    for (const card of [0, -1, 1.5, Number.NaN]) expect(replyText({ thread: "a", card }, "x")).toBe("[focus-board thread=a] x");
+  });
+});
+
 describe("sendError", () => {
   test("shows the first line of stderr", () => {
     expect(sendError("\nerror: no such terminal\nmore")).toBe("error: no such terminal");

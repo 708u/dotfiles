@@ -93,6 +93,34 @@ describe("options", () => {
   });
 });
 
+describe("control characters", () => {
+  test("are refused in every text field", () => {
+    const errors = run([
+      { op: "board", title: "a\x1bb" },
+      { op: "card", thread: "a", role: "fact", title: "t\x07", note: "n\x9b" },
+      { op: "wait", id: "b", ask: "?", options: ["x", "y\x1b"] },
+    ], base()).errors;
+    expect(errors).toEqual([
+      "ops[0] board.title: 制御文字 U+001B を含められません",
+      "ops[1] card.title: 制御文字 U+0007 を含められません",
+      "ops[1] card.note: 制御文字 U+009B を含められません",
+      "ops[2] wait.options[1]: 制御文字 U+001B を含められません",
+    ]);
+  });
+
+  test("are refused in visuals, where code text may only break lines", () => {
+    const card = (visual: unknown) => run([{ op: "card", thread: "a", role: "fact", title: "x", visual }], base()).errors;
+    expect(card({ type: "flow", nodes: ["A", "B"], edges: ["\x1b"] })).toEqual(["ops[0] card.visual.edges[0]: 制御文字 U+001B を含められません"]);
+    expect(card({ type: "code", lang: "sh\x00", text: "ok\n\tindent" })).toEqual([
+      "ops[0] card.visual.lang: 制御文字 U+0000 を含められません",
+      "ops[0] card.visual.text の 2 行目: 制御文字 U+0009 を含められません",
+    ]);
+    expect(card({ type: "code", text: "one\r\ntwo" })).toEqual(["ops[0] card.visual.text の 1 行目: 制御文字 U+000D を含められません"]);
+    expect(card({ type: "code", text: "one\ntwo" })).toEqual([]);
+    expect(card({ type: "terms", items: [{ term: "t", meaning: "m\x7f" }] })).toEqual(["ops[0] card.visual.items[0].meaning: 制御文字 U+007F を含められません"]);
+  });
+});
+
 describe("cards", () => {
   test("numbers cards from next_card", () => {
     const board = ok([

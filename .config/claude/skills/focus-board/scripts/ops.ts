@@ -59,6 +59,8 @@ const ROLES: Role[] = ["fact", "idea", "decision", "question", "risk"];
 const STATUSES: Status[] = ["open", "active", "waiting", "done", "dropped"];
 const ORDER: Status[] = ["active", "waiting", "open", "done", "dropped"];
 const ID = /^[a-z0-9][a-z0-9-]{0,23}$/;
+// The panel types options into the session's terminal, and a control character there acts as a key.
+const CONTROL = /[\x00-\x1f\x7f-\x9f]/;
 
 const FIELDS: Record<string, string[]> = {
   board: ["title"],
@@ -162,8 +164,15 @@ class Check {
       this.fail(field, "改行を含められません");
       return null;
     }
+    if (!this.plain(field, multiline ? value.replace(/\n/g, "") : value)) return null;
     this.fits(field, value, limit);
     return value;
+  }
+
+  plain(field: string, value: string): boolean {
+    const found = value.match(CONTROL);
+    if (found) this.fail(field, `制御文字 U+${found[0].charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")} を含められません`);
+    return !found;
   }
 
   fits(field: string, value: string, limit: WidthKey) {
@@ -217,7 +226,7 @@ function visual(check: Check, value: unknown): Visual | null {
       else if (edges.length !== Math.max(0, nodes.length - 1)) check.fail(`${at}.edges`, `個数 ${edges.length} が nodes より 1 少ない ${Math.max(0, nodes.length - 1)} ではありません`);
       const labels = edges.map((e, i) => {
         if (typeof e !== "string") { check.fail(`${at}.edges[${i}]`, "文字列で指定してください"); return ""; }
-        check.fits(`${at}.edges[${i}]`, e, "flow.edge");
+        if (check.plain(`${at}.edges[${i}]`, e)) check.fits(`${at}.edges[${i}]`, e, "flow.edge");
         return e;
       });
       const h = value.highlight;
@@ -258,12 +267,13 @@ function visual(check: Check, value: unknown): Visual | null {
     }
     case "code": {
       if (value.lang !== undefined && typeof value.lang !== "string") check.fail(`${at}.lang`, "文字列で指定してください");
+      else if (typeof value.lang === "string") check.plain(`${at}.lang`, value.lang);
       if (typeof value.text !== "string" || !value.text.trim()) {
         check.fail(`${at}.text`, typeof value.text === "string" ? "空にできません" : "必須の項目です");
         return null;
       }
       const lines = check.list(`${at}.text`, value.text.replace(/\n+$/, "").split("\n"), "code.lines") as string[];
-      lines.forEach((line, i) => check.fits(`${at}.text の ${i + 1} 行目`, line, "code.line"));
+      lines.forEach((line, i) => { if (check.plain(`${at}.text の ${i + 1} 行目`, line)) check.fits(`${at}.text の ${i + 1} 行目`, line, "code.line"); });
       return { type, lang: typeof value.lang === "string" ? value.lang : "", text: lines.join("\n") };
     }
   }
