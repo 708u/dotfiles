@@ -15,7 +15,7 @@ export interface CodeVisual { type: "code"; lang: string; text: string }
 export type Visual = FlowVisual | CompareVisual | ChangeVisual | ListVisual | TermsVisual | CodeVisual;
 
 export interface Card { id: number | null; role: Role; title: string; note: string | null; visual: Visual | null }
-export interface Thread { id: string; title: string; status: Status; outcome: string | null; cards: Card[] }
+export interface Thread { id: string; title: string; status: Status; outcome: string | null; options: string[]; cards: Card[] }
 export interface Board { title: string; rev: number; threads: Thread[] }
 
 const STATUSES: Status[] = ["open", "active", "waiting", "done", "dropped"];
@@ -97,7 +97,9 @@ export function normalizeBoard(value: unknown): Board | null {
       if (active) status = "open";
       active = true;
     }
-    return [{ id, title, status, outcome: text(raw.outcome), cards: objects(raw.cards).map(normalizeCard).filter(Boolean) }];
+    // Answers to pick only make sense while the thread waits for the person.
+    const options = status === "waiting" ? texts(raw.options) : [];
+    return [{ id, title, status, outcome: text(raw.outcome), options, cards: objects(raw.cards).map(normalizeCard).filter(Boolean) }];
   });
   return { title: text(value.title) ?? "", rev: Number.isFinite(value.rev) ? value.rev as number : 0, threads };
 }

@@ -2,15 +2,17 @@
 import { View, div, svg } from "gpui-kit";
 import type { AsyncContext, Color, Context } from "gpui-kit";
 import type { Props } from "gpui-shell";
-import { v_flex, h_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, terminals, focused, readTextFile, theme, settings, window, props, checking } from "herdr";
+import { v_flex, h_flex, ScrollHandle, InputState, Input } from "gpui-base";
+import { spaces, panes, terminals, focused, readTextFile, hc, theme, settings, window, props, checking } from "herdr";
 import { parseBoard, unresolved, resolved, current, progress } from "./state.js";
 import type { Board, Card, Role, Status, Thread } from "./state.js";
 import { sync, syncAll, next, unread, cleanReveals } from "./reveal.js";
 import type { Reveals } from "./reveal.js";
 import { pickSource, sourceKey, boardKey } from "./source.js";
 import type { Source } from "./source.js";
-import { SAMPLE } from "./sample.js";
+import { SAMPLE, SAMPLE_SHOWN } from "./sample.js";
+import { replyText, sendError } from "./reply.js";
+import type { ReplyTarget } from "./reply.js";
 import { chip, visual } from "./visuals.js";
 import { withAlpha } from "./color.js";
 import type { Colors } from "./visuals.js";
@@ -51,29 +53,52 @@ export default class Focus extends View {
   declare resolvedOpen: boolean;
   declare width: number | null;
   declare scroll: ScrollHandle;
+  declare source: Source | null;
+  declare input: InputState;
+  declare inputFocused: boolean;
+  declare draft: string;
+  declare replyTo: { thread: string; card: number; title: string } | null;
+  declare sending: boolean;
+  declare sent: { rev: number } | null;
+  declare sendFailure: string | null;
 
   init(_props: Props | undefined, cx: AsyncContext) {
     this.board = null; this.shown = null; this.wanted = null; this.lastText = undefined;
     this.reading = false; this.error = null; this.reveals = {}; this.picked = null; this.lastShown = null; this.width = null;
     this.scroll = ScrollHandle.new();
     this.resolvedOpen = localStorage.getItem("resolved.open") === "true";
+    this.source = null; this.inputFocused = false; this.draft = ""; this.replyTo = null;
+    this.sending = false; this.sent = null; this.sendFailure = null;
+    this.input = InputState.new({ placeholder: "Reply about this question…" });
+    this.input.on("change", (_e, cx) => { this.draft = this.input.value(); this.sendFailure = null; cx.notify(); });
+    this.input.on("submit", (_e, cx) => this.submitDraft(cx));
+    this.input.on("focus", (_e, cx) => { this.inputFocused = true; cx.notify(); });
+    this.input.on("blur", (_e, cx) => { this.inputFocused = false; cx.notify(); });
     if (checking()) {
       // Every card but the last open, so a check builds each visual and the Next button.
       this.board = SAMPLE;
       this.reveals = Object.fromEntries(SAMPLE.threads.map(th => [th.id, { revealed: Math.max(0, th.cards.length - 1), known: th.cards.length }]));
+      this.picked = SAMPLE_SHOWN;
+      const card = SAMPLE.threads.find(th => th.id === SAMPLE_SHOWN).cards[0];
+      this.replyTo = { thread: SAMPLE_SHOWN, card: card.id, title: card.title };
       return;
     }
     // Render runs when the labels change, but nothing promises that for a hidden panel or a layout-named file.
     cx.timer.every(3000, cx => this.refresh(cx, true));
   }
 
+  async close() {
+    this.input.release();
+  }
+
   refresh(cx: Context, tick = false) {
     if (checking()) return;
     const source = pickSource({ props: props(), spaces: spaces(), panes: panes(), terminals: terminals() as unknown as { address: string; labels?: Record<string, string> }[], focused: focused() });
+    this.source = source;
     const board = boardKey(source);
     if (board !== this.shown) {
       this.shown = board; this.board = null; this.error = null; this.wanted = null; this.lastText = undefined;
-      this.picked = null; this.lastShown = null;
+      this.picked = null; this.lastShown = null; this.replyTo = null; this.sent = null; this.sendFailure = null;
       this.reveals = board ? cleanReveals(storedReveals()[board]?.threads) : {};
     }
     if (!source || this.reading || window()?.visible === false) return;
@@ -96,6 +121,7 @@ export default class Focus extends View {
         if (!next) { this.error = this.board ? "Cannot read the board · showing the last one that loaded" : "Cannot read the board"; return; }
         this.board = next;
         this.error = null;
+        if (this.sent && this.sent.rev !== next.rev) this.sent = null;
         this.saveReveals(syncAll(this.reveals, next.threads));
       } catch (e) {
         if (board === this.shown) this.error = String(e);
@@ -118,6 +144,54 @@ export default class Focus extends View {
     const count = thread.cards.length;
     this.saveReveals({ ...this.reveals, [thread.id]: next(this.reveals[thread.id] ?? sync(undefined, count), count) });
     cx.notify();
+  }
+
+  shownThread(): Thread | null {
+    const board = this.board;
+    if (!board) return null;
+    return board.threads.find(th => th.id === this.picked) ?? current(board);
+  }
+
+  canReply() {
+    return checking() || Boolean(this.source?.terminal);
+  }
+
+  // Typed into the terminal of the session that owns the board, as if the person wrote it there.
+  send(target: ReplyTarget, body: string, fromDraft: boolean, cx: Context) {
+    const text = replyText(target, body);
+    const terminal = this.source?.terminal;
+    if (!text || !terminal || this.sending || checking()) return;
+    const board = this.shown;
+    this.sending = true;
+    this.sendFailure = null;
+    this.sent = null;
+    cx.notify();
+    cx.spawn(async cx => {
+      try {
+        const result = await hc(["send", terminal, text]);
+        if (board !== this.shown) return;
+        if (result.code !== 0) { this.sendFailure = sendError(result.stderr); return; }
+        if (fromDraft) {
+          this.input.set_value("");
+          this.draft = "";
+          this.replyTo = null;
+        }
+        this.sendFailure = null;
+        this.sent = { rev: this.board?.rev ?? 0 };
+      } catch {
+        if (board === this.shown) this.sendFailure = sendError(null);
+      } finally {
+        this.sending = false;
+        cx.notify();
+      }
+    });
+  }
+
+  submitDraft(cx: Context) {
+    const thread = this.shownThread();
+    if (!thread) return;
+    const re = this.replyTo?.thread === thread.id ? this.replyTo : null;
+    this.send({ thread: thread.id, card: re?.card ?? null }, this.input.value(), true, cx);
   }
 
   pick(thread: Thread, cx: Context) {
@@ -150,7 +224,16 @@ export default class Focus extends View {
       .when(!last, el => el.px(2).pb(10).border_b_1().border_color(t.border))
       .child(h_flex().gap(8).items_start()
         .child(chip(ROLE_NAMES[c.role], color).mt(1))
-        .child(div().flex_1().min_w(0).text_size(14).font_semibold().child(c.title)))
+        .child(div().flex_1().min_w(0).text_size(14).font_semibold().child(c.title))
+        .when(this.canReply() && c.id !== null, el => el.child(div().id(`reply-${thread.id}-${index}`).h(18).px(5).mt(1).flex_none().flex().items_center()
+          .rounded(5).text_size(11).text_color(this.replyTo?.card === c.id ? t.accent : t.dim).cursor_pointer()
+          .hover(s => s.bg(t.hover).text_color(t.foreground))
+          .on_click((_e, cx) => {
+            this.replyTo = { thread: thread.id, card: c.id, title: c.title };
+            this.input.focus();
+            cx.notify();
+          })
+          .child("Reply"))))
       .when(Boolean(c.note), el => el.child(div().text_size(12.5).text_color(t.muted).child(c.note)))
       .when(Boolean(c.visual), el => el.child(visual(c.visual, { t, width, font: settings().font_family as string, key: `${thread.id}-${index}` })));
   }
@@ -161,7 +244,37 @@ export default class Focus extends View {
     const [label, color] = look;
     return v_flex().p(10).gap(3).flex_none().rounded(8).border_1().border_color(color).bg(withAlpha(color, "14"))
       .child(div().text_size(10.5).font_semibold().text_color(color).child(label))
-      .child(div().text_size(13).child(thread.outcome));
+      .child(div().text_size(13).child(thread.outcome))
+      .when(thread.status === "waiting" && thread.options.length > 0 && this.canReply(), el => el.child(h_flex().flex_wrap().gap(6).pt(4)
+        .children(thread.options.map((option, i) => div().id(`option-${thread.id}-${i}`).px(10).py(4).rounded(7)
+          .border_1().border_color(color).bg(t.background).text_size(12.5)
+          .when(this.sending, b => b.opacity(0.5))
+          .when(!this.sending, b => b.cursor_pointer().hover(s => s.bg(withAlpha(color, "26"))))
+          .on_click((_e, cx) => this.send({ thread: thread.id, card: null }, option, false, cx))
+          .child(option)))));
+  }
+
+  composer(t: Colors) {
+    const re = this.replyTo;
+    const ready = this.draft.trim() !== "" && !this.sending;
+    return v_flex().flex_none().px(10).pt(8).pb(10).gap(6).border_t(1).border_color(t.border)
+      .when(Boolean(this.sendFailure), el => el.child(div().id("focus-send-error").truncate().text_size(11.5).text_color(t.ansi1)
+        .tooltip(this.sendFailure).child(this.sendFailure)))
+      .when(Boolean(this.sent) && !this.sendFailure, el => el.child(div().text_size(11.5).text_color(t.dim).child("Sent · waiting for Claude")))
+      .when(Boolean(re), el => el.child(h_flex().h(20).gap(6).items_center().text_size(11.5).text_color(t.muted)
+        .child(div().id("focus-reply-to").flex_1().min_w(0).truncate().tooltip(re.title).child(`Re: #${re.card} ${re.title}`))
+        .child(div().id("focus-reply-clear").flex_none().px(4).rounded(4).text_color(t.dim).cursor_pointer()
+          .hover(s => s.bg(t.hover).text_color(t.foreground)).tooltip("Reply to the question instead")
+          .on_click((_e, cx) => { this.replyTo = null; cx.notify(); }).child("×"))))
+      .child(h_flex().gap(6).items_center()
+        .child(Input.new(this.input).flex_1().min_w(0).h(32).px(10).rounded(8).border_1().border_color(this.inputFocused ? t.accent : t.input)
+          .bg(t.background).text_size(12.5).text_color(t.foreground))
+        .child(h_flex().id("focus-send").h(32).px(12).flex_none().items_center().rounded(8).bg(t.solid).text_color(t.solid_foreground)
+          .text_size(12.5).font_medium()
+          .when(ready, el => el.cursor_pointer().hover(s => s.opacity(0.88)))
+          .when(!ready, el => el.opacity(0.5))
+          .on_click((_e, cx) => this.submitDraft(cx))
+          .child(this.sending ? "Sending…" : "Send")));
   }
 
   cards(thread: Thread, t: Colors, width: number) {
@@ -224,7 +337,8 @@ export default class Focus extends View {
     const board = this.board;
     if (board && this.picked && !board.threads.some(th => th.id === this.picked)) this.picked = null;
     const auto = board ? current(board) : null;
-    const shown = board?.threads.find(th => th.id === this.picked) ?? auto;
+    const shown = this.shownThread();
+    if (this.replyTo && this.replyTo.thread !== shown?.id) this.replyTo = null;
     const { done, total } = board ? progress(board) : { done: 0, total: 0 };
     return v_flex().id("focus-root").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
       .on_size_change((size, cx) => {
@@ -244,7 +358,8 @@ export default class Focus extends View {
       .when(Boolean(board), el => el
         .child(this.header(board, !this.picked || this.picked === auto?.id, t))
         .when(board.threads.length > 0, el => el.child(this.threads(board, shown, t)))
-        .when(Boolean(shown), el => el.child(this.cards(shown, t, width))))
+        .when(Boolean(shown), el => el.child(this.cards(shown, t, width)))
+        .when(Boolean(shown) && this.canReply(), el => el.child(this.composer(t))))
       .when(!board && !this.shown, el => el.child(v_flex().p(14).gap(4).text_size(12.5)
         .child(div().text_color(t.muted).child("The questions this conversation is working through show here, one card at a time."))
         .child(div().text_color(t.dim).child("Ask Claude to run /focus-board in this space to start a board."))))

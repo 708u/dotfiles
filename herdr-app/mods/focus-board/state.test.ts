@@ -42,6 +42,18 @@ describe("normalizeBoard", () => {
   });
 });
 
+describe("options", () => {
+  test("keeps string options only on a waiting thread", () => {
+    const board = normalizeBoard({ threads: [
+      thread("w", "waiting", { options: ["A", 3, "", "B"] }),
+      thread("o", "open", { options: ["A", "B"] }),
+      thread("x", "waiting", { options: "A" }),
+      thread("old", "waiting"),
+    ] });
+    expect(board.threads.map(t => t.options)).toEqual([["A", "B"], [], [], []]);
+  });
+});
+
 describe("ordering", () => {
   const board = normalizeBoard({ threads: [thread("d1", "done"), thread("o1", "open"), thread("w1", "waiting"), thread("x", "dropped"), thread("a", "active"), thread("o2", "open"), thread("d2", "done")] });
 
@@ -73,12 +85,12 @@ describe("boards the CLI writes", () => {
       { op: "focus", id: "transport" },
       { op: "card", thread: "transport", role: "fact", title: "HTML は使えない", visual: { type: "flow", nodes: ["A", "B"], edges: ["書く"] } },
       { op: "card", thread: "transport", role: "decision", title: "label で知らせる", note: "補足", visual: { type: "code", lang: "sh", text: "hc label t1 a=b" } },
-      { op: "wait", id: "ask", ask: "panel でよいか" },
+      { op: "wait", id: "ask", ask: "panel でよいか", options: ["よい", "別の場所"] },
     ]);
     expect(errors).toEqual([]);
     const read = normalizeBoard(JSON.parse(JSON.stringify(board)));
     expect(read.title).toBe("会話の主題");
-    expect(read.threads.map(t => [t.id, t.status, t.outcome, t.cards.length])).toEqual([["transport", "active", null, 2], ["ask", "waiting", "panel でよいか", 0]]);
+    expect(read.threads.map(t => [t.id, t.status, t.outcome, t.options, t.cards.length])).toEqual([["transport", "active", null, [], 2], ["ask", "waiting", "panel でよいか", ["よい", "別の場所"], 0]]);
     expect(read.threads[0].cards[0].visual).toEqual({ type: "flow", nodes: ["A", "B"], edges: ["書く"], highlight: null });
     expect(read.threads[0].cards[1]).toEqual({ id: 2, role: "decision", title: "label で知らせる", note: "補足", visual: { type: "code", lang: "sh", text: "hc label t1 a=b" } });
   });
