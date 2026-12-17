@@ -1,0 +1,157 @@
+import { describe, expect, test } from "bun:test";
+import { applyOps, emptyBoard, fromJSON, nextRev, summary, width } from "./ops";
+import type { Board } from "./ops";
+
+const run = (ops: unknown, board: Board = emptyBoard()) => applyOps(board, ops);
+const ok = (ops: unknown, board?: Board) => {
+  const result = run(ops, board);
+  expect(result.errors).toEqual([]);
+  return result.board;
+};
+const base = () => ok([{ op: "board", title: "主題" }, { op: "thread", id: "a", title: "A" }, { op: "thread", id: "b", title: "B" }]);
+
+describe("width", () => {
+  test("counts Japanese as 2 and ASCII as 1", () => {
+    expect(width("abc")).toBe(3);
+    expect(width("ひらがなカタカナ漢字")).toBe(20);
+    expect(width("（）！")).toBe(6);
+    expect(width("mod は HTML")).toBe(11);
+  });
+});
+
+describe("threads", () => {
+  test("thread creates an open thread and renames an existing one", () => {
+    const board = ok([{ op: "thread", id: "a", title: "B" }], base());
+    expect(board.threads.map(t => [t.id, t.title, t.status])).toEqual([["a", "B", "open"], ["b", "B", "open"]]);
+  });
+
+  test("focus moves the active thread", () => {
+    let board = ok([{ op: "focus", id: "a" }], base());
+    board = ok([{ op: "focus", id: "b" }], board);
+    expect(board.threads.map(t => t.status)).toEqual(["open", "active"]);
+  });
+
+  test("wait, resolve and drop set the outcome; reopen clears it", () => {
+    let board = ok([{ op: "wait", id: "a", ask: "どちら?" }, { op: "resolve", id: "b", outcome: "B にする" }], base());
+    expect(board.threads.map(t => [t.status, t.outcome])).toEqual([["waiting", "どちら?"], ["done", "B にする"]]);
+    board = ok([{ op: "drop", id: "a", reason: "不要" }, { op: "reopen", id: "b" }], board);
+    expect(board.threads.map(t => [t.status, t.outcome])).toEqual([["dropped", "不要"], ["open", null]]);
+  });
+
+  test("focus refuses a resolved thread", () => {
+    const board = ok([{ op: "resolve", id: "a", outcome: "済み" }], base());
+    expect(run([{ op: "focus", id: "a" }], board).errors).toEqual(['ops[0] focus.id: thread "a" は done です。先に reopen してください']);
+  });
+
+  test("thread ids are short lowercase words", () => {
+    expect(run([{ op: "thread", id: "Bad_ID", title: "x" }]).errors[0]).toStartWith('ops[0] thread.id: "Bad_ID" は');
+    expect(run([{ op: "thread", id: "a".repeat(25), title: "x" }]).errors).toHaveLength(1);
+  });
+
+  test("at most 7 unresolved threads", () => {
+    const ops = Array.from({ length: 8 }, (_, i) => ({ op: "thread", id: `t${i}`, title: "x" }));
+    expect(run(ops).errors.at(-1)).toContain("上限 7 個を超えています。先に解決");
+    expect(run([...ops, { op: "drop", id: "t0", reason: "統合" }]).errors).toEqual([]);
+  });
+
+  test("reset clears everything but keeps card ids moving forward", () => {
+    let board = ok([{ op: "card", thread: "a", role: "fact", title: "x" }], base());
+    board = ok([{ op: "reset" }, { op: "thread", id: "a", title: "A" }, { op: "card", thread: "a", role: "idea", title: "y" }], board);
+    expect(board.title).toBe("");
+    expect(board.threads[0].cards[0].id).toBe(2);
+  });
+});
+
+describe("cards", () => {
+  test("numbers cards from next_card", () => {
+    const board = ok([
+      { op: "card", thread: "a", role: "fact", title: "one", note: "補足" },
+      { op: "card", thread: "a", role: "decision", title: "two", visual: { type: "list", items: ["x", "y"] } },
+    ], base());
+    expect(board.threads[0].cards.map(c => [c.id, c.role, c.note])).toEqual([[1, "fact", "補足"], [2, "decision", null]]);
+    expect(board.threads[0].cards[1].visual).toEqual({ type: "list", items: ["x", "y"], ordered: false });
+    expect(board.next_card).toBe(3);
+  });
+
+  test("accepts every visual", () => {
+    const visuals = [
+      { type: "flow", nodes: ["A", "B", "C"], edges: ["書く", "読む"], highlight: 1 },
+      { type: "compare", options: [{ name: "案 A", points: ["速い"] }, { name: "案 B", points: ["安全"], chosen: true }] },
+      { type: "change", before: "前", after: "後" },
+      { type: "list", items: ["x", "y"], ordered: true },
+      { type: "terms", items: [{ term: "mod", meaning: "拡張" }] },
+      { type: "code", lang: "sh", text: "make herdr-mods\nmake herdr-test\n" },
+    ];
+    for (const visual of visuals) {
+      expect(run([{ op: "card", thread: "a", role: "fact", title: "x", visual }], base()).errors).toEqual([]);
+    }
+  });
+
+  test("reports width with the limit and the full-width count", () => {
+    const title = "あ".repeat(39);
+    expect(run([{ op: "card", thread: "a", role: "fact", title }], base()).errors)
+      .toEqual(["ops[0] card.title: 幅 78 が上限 72 を超えています (全角 36 文字まで)"]);
+  });
+
+  test("reports every violation and changes nothing", () => {
+    const before = base();
+    const { board, errors } = run([
+      { op: "card", thread: "a", role: "fact", title: "ok" },
+      { op: "card", thread: "zzz", role: "guess", title: "" },
+      { op: "card", thread: "a", role: "fact", title: "x", visual: { type: "flow", nodes: ["A"], edges: [] } },
+    ], before);
+    expect(errors).toEqual([
+      'ops[1] card.thread: thread "zzz" がありません (先に thread 操作で作成してください)',
+      'ops[1] card.role: "guess" は使えません (使える role: fact, idea, decision, question, risk)',
+      "ops[1] card.title: 空にできません",
+      "ops[2] card.visual.nodes: 個数 1 が下限 2 を下回っています",
+      "ops: card が 3 枚あります。1 回の apply で追加できる card は 2 枚までです",
+    ]);
+    expect(before.threads[0].cards).toEqual([]);
+    expect(board.threads[0].cards).toHaveLength(1);
+  });
+
+  test("checks visual counts and sizes", () => {
+    const card = (visual: unknown) => run([{ op: "card", thread: "a", role: "fact", title: "x", visual }], base()).errors;
+    expect(card({ type: "flow", nodes: ["A", "B"], edges: [] })).toEqual(["ops[0] card.visual.edges: 個数 0 が nodes より 1 少ない 1 ではありません"]);
+    expect(card({ type: "compare", options: [{ name: "A", points: [] }, { name: "B", points: ["x"] }] }))
+      .toEqual(["ops[0] card.visual.options[0].points: 個数 0 が下限 1 を下回っています"]);
+    expect(card({ type: "list", items: ["a", "b", "c", "d", "e"] })).toEqual(["ops[0] card.visual.items: 個数 5 が上限 4 を超えています"]);
+    expect(card({ type: "code", text: "1\n2\n3\n4\n5\n6\n7" })).toEqual(["ops[0] card.visual.text: 個数 7 が上限 6 を超えています"]);
+    expect(card({ type: "code", text: "x".repeat(57) })).toEqual(["ops[0] card.visual.text の 1 行目: 幅 57 が上限 56 を超えています (全角 28 文字まで)"]);
+    expect(card({ type: "chart" })[0]).toStartWith('ops[0] card.visual.type: 未知の種類 "chart" です');
+  });
+
+  test("names unknown fields so a typo isn't silently dropped", () => {
+    expect(run([{ op: "wait", id: "a", outcome: "?" }], base()).errors).toEqual([
+      "ops[0] wait.outcome: 未知の項目です (使える項目: id, ask)",
+      "ops[0] wait.ask: 必須の項目です",
+    ]);
+  });
+});
+
+describe("limits", () => {
+  test("rejects input that isn't a list of operations", () => {
+    expect(run({ op: "reset" }).errors).toEqual(["ops: 操作の JSON 配列を渡してください"]);
+    expect(run([]).errors).toEqual(["ops: 操作がありません"]);
+    expect(run([{ op: "nope" }]).errors[0]).toStartWith('ops[0] op: 未知の操作 "nope" です');
+  });
+});
+
+describe("files", () => {
+  test("fromJSON reads back what applyOps wrote", () => {
+    const board = ok([{ op: "card", thread: "a", role: "risk", title: "x" }], base());
+    expect(fromJSON(JSON.parse(JSON.stringify(board)))).toEqual(board);
+    expect(fromJSON({ version: 2, threads: [] })).toBeNull();
+  });
+
+  test("rev always moves forward", () => {
+    expect(nextRev(10, 20)).toBe(20);
+    expect(nextRev(20, 20)).toBe(21);
+  });
+
+  test("summary lists threads in the panel's order", () => {
+    const board = ok([{ op: "resolve", id: "a", outcome: "済み" }, { op: "focus", id: "b" }, { op: "card", thread: "b", role: "idea", title: "案" }], base());
+    expect(summary(board, true)).toBe(["主題  resolved 1/2", "active  b  B  (cards 1)", "  #1 idea: 案", "done    a  A  → 済み  (cards 0)"].join("\n"));
+  });
+});
