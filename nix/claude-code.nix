@@ -20,6 +20,10 @@ let
     session-summary = false;
   };
 
+  skillTargets = lib.filter (lib.hasPrefix ".claude/skills/")
+    (lib.mapAttrsToList (_: file: file.target) config.home.file);
+  knownSkills = map (lib.removePrefix ".claude/skills/") skillTargets ++ cfg.unmanagedSkills;
+
   declared = pkgs.writeText "claude-code-plugins.json" (builtins.toJSON {
     extraKnownMarketplaces = lib.mapAttrs (_: source: { inherit source; }) cfg.marketplaces;
     enabledPlugins = cfg.plugins;
@@ -28,6 +32,8 @@ let
   marketplacesFile = listFile "claude-code-marketplaces.tsv"
     (lib.mapAttrsToList (name: source: "${name}\t${source.repo or source.path or source.url}") cfg.marketplaces);
   enabledFile = listFile "claude-code-enabled-plugins" (lib.attrNames (lib.filterAttrs (_: enabled: enabled) cfg.plugins));
+  declaredFile = listFile "claude-code-declared-plugins" (lib.attrNames cfg.plugins);
+  knownSkillsFile = listFile "claude-code-known-skills" knownSkills;
 in
 {
   options.claudeCode = {
@@ -40,6 +46,11 @@ in
       type = with lib.types; attrsOf bool;
       default = { };
       description = "settings.json の enabledPlugins に設定する plugin。まだインストールされていない有効な plugin は、activation 時にインストールされる。";
+    };
+    unmanagedSkills = lib.mkOption {
+      type = with lib.types; listOf str;
+      default = [ ];
+      description = "~/.claude/skills のうち、nix 以外が配置し、警告として表示しないエントリ。";
     };
   };
 
@@ -83,6 +94,9 @@ in
         "twig-worktree-hooks@twig-plugins" = true;
       }
       // lib.mapAttrs' (name: enabled: lib.nameValuePair "${name}@${name}" enabled) localPlugins;
+
+      # claude.ai が ~/.claude/skills に同期する skill。
+      unmanagedSkills = [ "synced" ];
     };
 
     # Claude Code 自身が settings.json を書き込むため、ファイルをリンクせずに、宣言したキーをマージする。有効でまだインストールされていない plugin は、claude CLI でインストールする。
@@ -120,6 +134,21 @@ in
         done < ${enabledFile}
       else
         warnEcho "Claude Code: $claude was not found, so no plugins were installed"
+      fi
+
+      # 宣言されていない skill と user scope の plugin は、このマシンでだけ手動で追加されたものなので、警告として表示する。
+      unknownSkills=()
+      for entry in "$claudeDir"/skills/*; do
+        [[ -e $entry || -L $entry ]] || continue
+        name=$(basename "$entry")
+        grep -qxF "$name" ${knownSkillsFile} || unknownSkills+=("$name")
+      done
+      if (( ''${#unknownSkills[@]} > 0 )); then
+        warnEcho "Claude Code: skills that nix does not place: ''${unknownSkills[*]}"
+      fi
+      unknownPlugins=$(grep -vxFf ${declaredFile} <<< "$installed" || true)
+      if [[ -n $unknownPlugins ]]; then
+        warnEcho "Claude Code: user-scope plugins that are not declared: $(echo $unknownPlugins)"
       fi
     '';
   };
