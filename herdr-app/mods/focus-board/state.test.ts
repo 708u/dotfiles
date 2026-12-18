@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { current, normalizeBoard, normalizeVisual, parseBoard, progress, resolved, unresolved } from "./state.js";
 import { SAMPLE } from "./sample.js";
 // NOTE: the CLI in the focus-board skill writes the boards this mod reads.
-import { applyOps, emptyBoard } from "../../../.config/claude/skills/focus-board/scripts/ops.js";
+import { applyOps, emptyBoard, svgProblem as cliSvgProblem } from "../../../.config/claude/skills/focus-board/scripts/ops.js";
+import { svgProblem } from "./svg.js";
 
 const thread = (id: string, status: string, extra: Record<string, unknown> = {}) => ({ id, title: id.toUpperCase(), status, cards: [] as unknown[], ...extra });
 
@@ -58,6 +59,31 @@ describe("overview", () => {
     for (const overview of [undefined, null, "x", { text: 3 }, { text: "" }, { visuals: [{ type: "list", items: ["a"] }] }]) {
       expect(normalizeBoard({ overview }).overview).toBeNull();
     }
+  });
+});
+
+describe("markdown and svg", () => {
+  test("keep markdown with text", () => {
+    expect(normalizeVisual({ type: "markdown", text: "## a" })).toEqual({ type: "markdown", text: "## a" });
+    expect(normalizeVisual({ type: "markdown", text: "" })).toBeNull();
+    expect(normalizeVisual({ type: "markdown" })).toBeNull();
+  });
+
+  test("keep only figures the rules allow", () => {
+    expect(normalizeVisual({ type: "svg", source: ' <svg viewBox="0 0 10 10"></svg> ' })).toEqual({ type: "svg", source: '<svg viewBox="0 0 10 10"></svg>' });
+    expect(normalizeVisual({ type: "svg", source: '<svg viewBox="0 0 10 10"><script/></svg>' })).toBeNull();
+    expect(normalizeVisual({ type: "svg", source: '<svg><a href="x"/></svg>' })).toBeNull();
+    expect(normalizeVisual({ type: "svg" })).toBeNull();
+  });
+
+  test("the CLI and the mod accept and refuse the same figures", () => {
+    const wrap = (inner: string) => `<svg viewBox="0 0 10 10">${inner}</svg>`;
+    const cases = [
+      wrap(""), wrap('<use href="#a"/>'), `\n${wrap("\n")}\n`, wrap("<script/>"), wrap("<STYLE/>"), wrap("<foreignObject/>"), wrap("<image/>"),
+      wrap('<use href="a.svg#b"/>'), wrap("<a href=x/>"), wrap('<a href="javascript:x"/>'), wrap('<g onload="x"/>'),
+      '<svg width="1"></svg>', '<svg viewBox="0 0 0 1"></svg>', "<g/>", wrap(" ".repeat(16000)),
+    ];
+    for (const source of cases) expect([source, svgProblem(source) === null]).toEqual([source, cliSvgProblem(source) === null]);
   });
 });
 
@@ -158,7 +184,7 @@ describe("boards the CLI writes", () => {
   test("the sample has every visual and every status", () => {
     const board = normalizeBoard(JSON.parse(JSON.stringify(SAMPLE)));
     expect(board).toEqual(SAMPLE);
-    expect(new Set(board.threads.flatMap(t => t.cards.map(c => c.visual?.type).filter(Boolean)))).toEqual(new Set(["flow", "compare", "change", "list", "terms", "code", "table"]));
+    expect(new Set(board.threads.flatMap(t => t.cards.map(c => c.visual?.type).filter(Boolean)))).toEqual(new Set(["flow", "compare", "change", "list", "terms", "code", "table", "markdown"]));
     expect(new Set(board.threads.map(t => t.status))).toEqual(new Set(["open", "active", "waiting", "done", "dropped"]));
   });
 });

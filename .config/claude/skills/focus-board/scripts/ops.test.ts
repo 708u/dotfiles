@@ -170,6 +170,48 @@ describe("overview", () => {
   });
 });
 
+describe("markdown", () => {
+  const card = (visual: unknown) => run([{ op: "card", thread: "a", role: "fact", title: "x", visual }], base()).errors;
+
+  test("accepts lines of markdown", () => {
+    const board = ok([{ op: "card", thread: "a", role: "fact", title: "x", visual: { type: "markdown", text: "## 見出し\n- 項目\n" } }], base());
+    expect(board.threads[0].cards[0].visual).toEqual({ type: "markdown", text: "## 見出し\n- 項目" });
+    expect(summary(ok([{ op: "overview", text: "x", visuals: [{ type: "markdown", text: "a" }, { type: "svg", source: '<svg viewBox="0 0 1 1"></svg>' }] }], base()), false).split("\n")[1])
+      .toBe("overview: x  [markdown, svg]");
+  });
+
+  test("limits lines and total width, and refuses control characters", () => {
+    expect(card({ type: "markdown", text: Array.from({ length: 25 }, () => "a").join("\n") })).toEqual(["ops[0] card.visual.text: 個数 25 が上限 24 を超えています"]);
+    expect(card({ type: "markdown", text: `${"あ".repeat(300)}\n${"あ".repeat(301)}` })).toEqual(["ops[0] card.visual.text: 幅 1202 が上限 1200 を超えています (全角 600 文字まで)"]);
+    expect(card({ type: "markdown", text: "a\tb" })).toEqual(["ops[0] card.visual.text: 制御文字 U+0009 を含められません"]);
+    expect(card({ type: "markdown" })).toEqual(["ops[0] card.visual.text: 必須の項目です"]);
+  });
+});
+
+describe("svg", () => {
+  const card = (source: unknown) => run([{ op: "card", thread: "a", role: "fact", title: "x", visual: { type: "svg", source } }], base()).errors;
+  const wrap = (inner: string) => `<svg viewBox="0 0 10 10">${inner}</svg>`;
+
+  test("accepts a figure with local references and newlines", () => {
+    expect(card(`\n<svg viewBox="0 0 320 120" xmlns="http://www.w3.org/2000/svg">\n<defs><path id="p"/></defs><use href="#p" fill="@accent"/>\n</svg>\n`)).toEqual([]);
+  });
+
+  test("names what is refused", () => {
+    expect(card(wrap("<script>x</script>"))).toEqual(["ops[0] card.visual.source: <script は使えません"]);
+    expect(card(wrap("<Style/>"))).toEqual(["ops[0] card.visual.source: <style は使えません"]);
+    expect(card(wrap("<foreignObject/>"))).toEqual(["ops[0] card.visual.source: <foreignObject は使えません"]);
+    expect(card(wrap('<image href="#a"/>'))).toEqual(["ops[0] card.visual.source: <image は使えません"]);
+    expect(card(wrap('<use href="https://x/y.svg#a"/>'))).toEqual(['ops[0] card.visual.source: href には "#" で始まる値だけ使えます ("https://x/y.svg#a")']);
+    expect(card(wrap('<rect onclick="x"/>'))).toEqual(["ops[0] card.visual.source: イベント属性 onclick= は使えません"]);
+    expect(card(wrap('<a href="javascript:x"/>'))).toEqual(["ops[0] card.visual.source: javascript: は使えません"]);
+    expect(card('<svg width="10"></svg>')).toEqual(["ops[0] card.visual.source: ルートの <svg> に viewBox がありません"]);
+    expect(card('<svg viewBox="0 0 -1 10"></svg>')).toEqual(['ops[0] card.visual.source: viewBox "0 0 -1 10" は 4 つの数値で、幅と高さを正の数にしてください']);
+    expect(card("<g/>")).toEqual(["ops[0] card.visual.source: <svg で始まり </svg> で終わる必要があります"]);
+    expect(card(wrap("\t"))).toEqual(["ops[0] card.visual.source: 制御文字 U+0009 を含められません"]);
+    expect(card(wrap(" ".repeat(16000)))[0]).toStartWith("ops[0] card.visual.source: 長さ 16031 が上限 16000 文字を超えています");
+  });
+});
+
 describe("table", () => {
   const card = (visual: unknown) => run([{ op: "card", thread: "a", role: "fact", title: "x", visual }], base()).errors;
 

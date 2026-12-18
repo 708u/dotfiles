@@ -15,6 +15,7 @@ export const SAMPLE: Board = {
     visuals: [
       { type: "flow", nodes: ["会話", "board", "Focus panel"], edges: ["分ける", "表示する"], highlight: 2 },
       { type: "table", columns: ["部分", "役割"], rows: [["CLI", "board を検証して書き込む"], ["mod", "board を読み込んで描画する"], ["hook", "圧縮のあとに board を渡す"]] },
+      { type: "svg", source: '<svg viewBox="0 0 320 80" xmlns="http://www.w3.org/2000/svg"><rect x="2" y="16" width="120" height="48" rx="8" fill="@surface" stroke="@border"/><text x="62" y="45" text-anchor="middle" font-size="14" fill="@fg">Claude</text><path d="M124 40 H194" stroke="@accent" stroke-width="2"/><rect x="198" y="16" width="120" height="48" rx="8" fill="@surface" stroke="@accent"/><text x="258" y="45" text-anchor="middle" font-size="14" fill="@fg">Focus</text></svg>' },
     ],
   },
   threads: [
@@ -41,6 +42,7 @@ export const SAMPLE: Board = {
         { id: 5, role: "risk", title: "用語が通じない", note: null, visual: { type: "terms", items: [{ term: "mod", meaning: "herdr-app の画面を構成する TypeScript のプログラム" }, { term: "label", meaning: "hc の terminal に付ける key=value" }] } },
         { id: 6, role: "fact", title: "CLI で board を更新する", note: null, visual: { type: "code", lang: "sh", text: "echo '[{\"op\":\"focus\",\"id\":\"transport\"}]' \\\n  | bun board.ts apply" } },
         { id: 9, role: "decision", title: "visual の種類と上限", note: null, visual: { type: "table", columns: ["種類", "上限"], rows: [["flow", "node 5 個"], ["table", "4 列 6 行"], ["code", "6 行"]] } },
+        { id: 10, role: "fact", title: "決まった型で表せない内容", note: null, visual: { type: "markdown", text: "## 自由な説明\n- **markdown** で書く\n- 図は `svg` で描く" } },
         { id: 7, role: "idea", title: "残りのカードは Next で開く", note: null, visual: null },
       ],
     },

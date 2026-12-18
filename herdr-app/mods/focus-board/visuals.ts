@@ -1,13 +1,18 @@
 // The visuals a card can carry. Claude picks a type and fills it; the shape is fixed here.
-import { div } from "gpui-kit";
+import { div, image } from "gpui-kit";
 import type { Color } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { v_flex, h_flex, TextView } from "gpui-base";
 import type { Visual } from "./state.js";
 import { withAlpha } from "./color.js";
+import { figureSize, viewBox } from "./svg.js";
 
 export type Colors = Record<string, Color>;
 
-interface Look { t: Colors; width: number; font: string; key: string }
+// A drawn figure's image path, null while it is still being written, or "failed".
+export type Figure = (source: string) => string | null | "failed";
+
+// width decides the layouts; room is what a figure can fill.
+interface Look { t: Colors; width: number; room: number; font: string; key: string; figure: Figure }
 
 export const chip = (label: string, color: Color) => h_flex().h(18).px(6).flex_none().items_center().rounded(5)
   .bg(withAlpha(color, "26")).text_color(color).text_size(10.5).font_semibold().child(label);
@@ -16,7 +21,7 @@ const bullet = (marker: string, body: string, t: Colors) => h_flex().gap(6).item
   .child(div().flex_none().text_color(t.muted).child(marker))
   .child(div().flex_1().min_w(0).child(body));
 
-export function visual(v: Visual, { t, width, font, key }: Look) {
+export function visual(v: Visual, { t, width, room, font, key, figure }: Look) {
   const box = (body: string, border: Color) => div().px(8).py(5).rounded(6).border_1().border_color(border).text_size(12.5).child(body);
   const connector = (body: string) => div().text_size(11.5).text_color(t.muted).child(body);
   switch (v.type) {
@@ -62,6 +67,17 @@ export function visual(v: Visual, { t, width, font, key }: Look) {
       return v_flex().rounded(6).border_1().border_color(t.border).overflow_hidden()
         .child(row(v.columns, true, 0))
         .children(v.rows.map((cells, i) => row(cells, false, i + 1)));
+    }
+    case "markdown":
+      // Embedded HTML shows as text: the board is Claude's writing, not a page.
+      return TextView.markdown(`markdown-${key}`, v.text).raw_html(false).selectable(true).text_size(13).text_color(t.foreground);
+    case "svg": {
+      const size = figureSize(viewBox(v.source), room);
+      const drawn = figure(v.source);
+      if (drawn === "failed") return div().text_size(12).text_color(t.dim).child("Cannot draw the figure");
+      // The space is kept while the file is written, so the cards below don't jump.
+      if (!drawn) return div().w(size.width).h(size.height);
+      return image(drawn).w(size.width).h(size.height);
     }
   }
 }

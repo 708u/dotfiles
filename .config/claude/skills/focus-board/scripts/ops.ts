@@ -12,7 +12,9 @@ export type Visual =
   | { type: "list"; items: string[]; ordered: boolean }
   | { type: "terms"; items: { term: string; meaning: string }[] }
   | { type: "code"; lang: string; text: string }
-  | { type: "table"; columns: string[]; rows: string[][] };
+  | { type: "table"; columns: string[]; rows: string[][] }
+  | { type: "markdown"; text: string }
+  | { type: "svg"; source: string };
 
 export interface Card { id: number; role: Role; title: string; note: string | null; visual: Visual | null }
 export interface Thread { id: string; title: string; status: Status; outcome: string | null; options: string[]; multiple: boolean; cards: Card[] }
@@ -43,6 +45,8 @@ export const LIMITS = {
     "code.line": 56,
     "table.column": 20,
     "table.cell": 40,
+    // The total across lines.
+    "markdown.text": 1200,
   },
   count: {
     "wait.options": [2, 4],
@@ -55,7 +59,9 @@ export const LIMITS = {
     "table.columns": [2, 4],
     "table.rows": [1, 6],
     "overview.visuals": [0, 3],
+    "markdown.lines": [1, 24],
   },
+  svgLength: 16000,
   cardsPerApply: 2,
   unresolvedThreads: 7,
 } as const;
@@ -91,7 +97,43 @@ const VISUAL_FIELDS: Record<string, string[]> = {
   terms: ["type", "items"],
   code: ["type", "lang", "text"],
   table: ["type", "columns", "rows"],
+  markdown: ["type", "text"],
+  svg: ["type", "source"],
 };
+
+// NOTE: the same rules as svgProblem in the focus-board mod's svg.ts.
+// Anything that runs code, pulls in another document or reaches outside the figure.
+const SVG_FORBIDDEN: [RegExp, string][] = [
+  [/<script/i, "<script"],
+  [/<style/i, "<style"],
+  [/<foreignObject/i, "<foreignObject"],
+  [/<image/i, "<image"],
+  [/<!ENTITY/i, "<!ENTITY"],
+  [/<!DOCTYPE/i, "<!DOCTYPE"],
+  [/javascript:/i, "javascript:"],
+];
+
+// Why the panel would refuse to draw the figure, or null.
+export function svgProblem(source: string): string | null {
+  if (source.length > LIMITS.svgLength) return `長さ ${source.length} が上限 ${LIMITS.svgLength} 文字を超えています`;
+  const trimmed = source.trim();
+  if (!/^<svg\b/i.test(trimmed) || !/<\/svg>$/i.test(trimmed)) return "<svg で始まり </svg> で終わる必要があります";
+  for (const [pattern, name] of SVG_FORBIDDEN) if (pattern.test(source)) return `${name} は使えません`;
+  const event = source.match(/\s(on[a-z]+)\s*=/i);
+  if (event) return `イベント属性 ${event[1]}= は使えません`;
+  for (const m of source.matchAll(/\bhref\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi)) {
+    const value = m[1].replace(/^["']|["']$/g, "").trim();
+    if (!value.startsWith("#")) return `href には "#" で始まる値だけ使えます (${JSON.stringify(value)})`;
+  }
+  const root = trimmed.match(/^<svg\b[^>]*>/i)?.[0];
+  const box = root?.match(/\bviewBox\s*=\s*["']([^"']*)["']/i)?.[1];
+  if (box === undefined) return "ルートの <svg> に viewBox がありません";
+  const numbers = box.trim().split(/[\s,]+/).map(Number);
+  if (numbers.length !== 4 || !numbers.every(Number.isFinite) || numbers[2] <= 0 || numbers[3] <= 0) {
+    return `viewBox ${JSON.stringify(box)} は 4 つの数値で、幅と高さを正の数にしてください`;
+  }
+  return null;
+}
 
 // Hangul, CJK, kana, fullwidth forms and the common emoji blocks; enough to make Japanese count 2.
 const WIDE: [number, number][] = [
@@ -305,6 +347,28 @@ function visual(check: Check, value: unknown, at = "card.visual"): Visual | null
         });
       });
       return { type, columns, rows };
+    }
+    case "markdown": {
+      if (typeof value.text !== "string" || !value.text.trim()) {
+        check.fail(`${at}.text`, typeof value.text === "string" ? "空にできません" : "必須の項目です");
+        return null;
+      }
+      const text = value.text.replace(/\n+$/, "");
+      if (check.plain(`${at}.text`, text.replace(/\n/g, ""))) {
+        check.list(`${at}.text`, text.split("\n"), "markdown.lines");
+        check.fits(`${at}.text`, text.replace(/\n/g, ""), "markdown.text");
+      }
+      return { type, text };
+    }
+    case "svg": {
+      if (typeof value.source !== "string" || !value.source.trim()) {
+        check.fail(`${at}.source`, typeof value.source === "string" ? "空にできません" : "必須の項目です");
+        return null;
+      }
+      if (!check.plain(`${at}.source`, value.source.replace(/\n/g, ""))) return null;
+      const problem = svgProblem(value.source);
+      if (problem) check.fail(`${at}.source`, problem);
+      return { type, source: value.source.trim() };
     }
   }
   return null;

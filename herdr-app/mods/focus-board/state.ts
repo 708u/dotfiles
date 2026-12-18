@@ -1,6 +1,8 @@
 // The board a Claude Code session writes. Anything the mod can't use is dropped or given a
 // default, so one bad card or an older writer doesn't blank the panel.
 
+import { svgProblem } from "./svg.js";
+
 export type Status = "open" | "active" | "waiting" | "done" | "dropped";
 export type Role = "fact" | "idea" | "decision" | "question" | "risk";
 
@@ -13,7 +15,9 @@ export interface Term { term: string; meaning: string }
 export interface TermsVisual { type: "terms"; items: Term[] }
 export interface CodeVisual { type: "code"; lang: string; text: string }
 export interface TableVisual { type: "table"; columns: string[]; rows: string[][] }
-export type Visual = FlowVisual | CompareVisual | ChangeVisual | ListVisual | TermsVisual | CodeVisual | TableVisual;
+export interface MarkdownVisual { type: "markdown"; text: string }
+export interface SvgVisual { type: "svg"; source: string }
+export type Visual = FlowVisual | CompareVisual | ChangeVisual | ListVisual | TermsVisual | CodeVisual | TableVisual | MarkdownVisual | SvgVisual;
 
 export interface Card { id: number | null; role: Role; title: string; note: string | null; visual: Visual | null }
 export interface Thread { id: string; title: string; status: Status; outcome: string | null; options: string[]; multiple: boolean; cards: Card[] }
@@ -81,6 +85,12 @@ export function normalizeVisual(value: unknown): Visual | null {
       const rows = value.rows.filter((r): r is unknown[] => Array.isArray(r) && r.length === columns.length).map(r => r.map(cell));
       return rows.length ? { type: "table", columns, rows } : null;
     }
+    case "markdown": {
+      const body = text(value.text);
+      return body ? { type: "markdown", text: body } : null;
+    }
+    case "svg":
+      return typeof value.source === "string" && !svgProblem(value.source) ? { type: "svg", source: value.source.trim() } : null;
     default:
       return null;
   }

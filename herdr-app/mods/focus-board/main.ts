@@ -3,7 +3,8 @@ import { View, div, svg } from "gpui-kit";
 import type { AsyncContext, Color, Context } from "gpui-kit";
 import type { Props } from "gpui-shell";
 import { v_flex, h_flex, ScrollHandle, InputState, Input } from "gpui-base";
-import { spaces, panes, terminals, focused, agents, readTextFile, hc, theme, settings, window, props, checking } from "herdr";
+import { spaces, panes, terminals, focused, agents, readTextFile, hc, theme, settings, window, props, checking, appHome } from "herdr";
+import * as fs from "fs/promises";
 import { parseBoard, unresolved, resolved, current, progress } from "./state.js";
 import type { Board, Card, Overview, Role, Status, Thread } from "./state.js";
 import { sync, syncAll, next, unread, cleanReveals } from "./reveal.js";
@@ -14,17 +15,30 @@ import { SAMPLE, SAMPLE_SHOWN, SAMPLE_ANSWERED } from "./sample.js";
 import { answeredThread, combineAnswer, replyBody, replyText, sendError } from "./reply.js";
 import type { ReplyTarget, SentReply } from "./reply.js";
 import { chip, visual } from "./visuals.js";
+import type { Figure } from "./visuals.js";
+import { staleFigures, svgHash, themeSvg } from "./svg.js";
 import { withAlpha } from "./color.js";
 import type { Colors } from "./visuals.js";
 
 const DEFAULT_WIDTH = 368;
 const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const KEPT_BOARDS = 40;
+// image() reads files under the app's home, so figures are written there.
+const FIGURES = "data/focus-board";
+const KEPT_FIGURES = 60;
 
 const ROLE_NAMES: Record<Role, string> = { fact: "Fact", idea: "Idea", decision: "Decision", question: "Question", risk: "Risk" };
 const roleColor = (role: Role, t: Colors) => ({ fact: t.muted, idea: t.accent, decision: t.done, question: t.blocked, risk: t.ansi1 })[role];
 
 interface StoredReveals { at: number; threads: Reveals }
+
+// Figure hash -> when a copy last drew it, so the cleanup keeps the ones still in use.
+function usedFigures(): Record<string, number> {
+  try {
+    const value = JSON.parse(localStorage.getItem("figures.used") ?? "{}") as Record<string, number>;
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  } catch { return {}; }
+}
 
 // Board key -> what was opened. Read fresh each time: copies of this mod share the store.
 function storedReveals(): Record<string, StoredReveals> {
@@ -70,6 +84,7 @@ export default class Focus extends View {
   declare answerDraft: string;
   declare answerFor: string | null;
   declare chosen: Set<string>;
+  declare figures: Map<string, "writing" | "ready" | "failed">;
 
   init(_props: Props | undefined, cx: AsyncContext) {
     this.board = null; this.shown = null; this.wanted = null; this.lastText = undefined;
@@ -85,6 +100,7 @@ export default class Focus extends View {
     this.input.on("blur", (_e, cx) => { this.inputFocused = false; cx.notify(); });
     // A placeholder is fixed when the state is made, so each wording gets its own state.
     this.answerFocused = false; this.answerDraft = ""; this.answerFor = null; this.chosen = new Set();
+    this.figures = new Map();
     this.answers = { options: this.answerState("Or type your answer…"), alone: this.answerState("Type your answer…") };
     if (checking()) {
       // Every card but the last open, so a check builds each visual and the Next button.
@@ -101,6 +117,49 @@ export default class Focus extends View {
     }
     // Render runs when the labels change, but nothing promises that for a hidden panel or a layout-named file.
     cx.timer.every(3000, cx => this.refresh(cx, true));
+    cx.spawn(async () => {
+      try {
+        const dir = `${appHome()}/${FIGURES}`;
+        if (!(await fs.exists(dir))) return;
+        const used = usedFigures();
+        const stale = staleFigures(await fs.readdir(dir), used, KEPT_FIGURES);
+        for (const name of stale) {
+          await fs.unlink(`${dir}/${name}`);
+          delete used[name.slice(4, -4)];
+        }
+        if (stale.length) localStorage.setItem("figures.used", JSON.stringify(used));
+      } catch {}
+    });
+  }
+
+  // The figure in this theme, as a file image() can draw. The name comes from the themed content, so
+  // a theme change draws a new file and an unchanged figure is never written twice.
+  figure(source: string, t: Colors, cx: Context): string | null | "failed" {
+    const themed = themeSvg(source, t);
+    const hash = svgHash(themed);
+    const path = `${FIGURES}/svg-${hash}.svg`;
+    if (checking()) return path;
+    const state = this.figures.get(hash);
+    if (state === "ready") return path;
+    if (state === "failed") return "failed";
+    if (state === "writing") return null;
+    this.figures.set(hash, "writing");
+    cx.spawn(async cx => {
+      try {
+        const file = `${appHome()}/${path}`;
+        if (!(await fs.exists(file))) {
+          await fs.mkdir(`${appHome()}/${FIGURES}`, { recursive: true });
+          await fs.writeFile(file, themed);
+        }
+        this.figures.set(hash, "ready");
+        localStorage.setItem("figures.used", JSON.stringify({ ...usedFigures(), [hash]: Date.now() }));
+      } catch {
+        this.figures.set(hash, "failed");
+      } finally {
+        cx.notify();
+      }
+    });
+    return null;
   }
 
   answerState(placeholder: string) {
@@ -282,7 +341,7 @@ export default class Focus extends View {
         .tooltip(outcome).child(`→ ${outcome}`)));
   }
 
-  card(c: Card, index: number, last: boolean, thread: Thread, t: Colors, width: number) {
+  card(c: Card, index: number, last: boolean, thread: Thread, t: Colors, width: number, figure: Figure) {
     const color = roleColor(c.role, t);
     return v_flex().gap(6).flex_none()
       .when(last, el => el.p(12).rounded(8).border_1().border_color(t.border).bg(t.raised))
@@ -300,7 +359,8 @@ export default class Focus extends View {
           })
           .child("Reply"))))
       .when(Boolean(c.note), el => el.child(div().text_size(12.5).text_color(t.muted).child(c.note)))
-      .when(Boolean(c.visual), el => el.child(visual(c.visual, { t, width, font: settings().font_family as string, key: `${thread.id}-${index}` })));
+      // The open card's padding and border take 26 px from the body's width.
+      .when(Boolean(c.visual), el => el.child(visual(c.visual, { t, width, room: width - 28 - 26, font: settings().font_family as string, key: `${thread.id}-${index}`, figure })));
   }
 
   banner(thread: Thread, t: Colors) {
@@ -385,15 +445,15 @@ export default class Focus extends View {
   }
 
   // The same overview leads the body whichever question is shown.
-  overview(o: Overview, t: Colors, width: number) {
+  overview(o: Overview, t: Colors, width: number, figure: Figure) {
     const font = settings().font_family as string;
     return v_flex().gap(10).pb(12).flex_none().border_b_1().border_color(t.border)
       .child(div().text_size(10.5).font_semibold().text_color(t.dim).child("Overview"))
       .child(div().text_size(14).text_color(t.foreground).child(o.text))
-      .children(o.visuals.map((v, i) => visual(v, { t, width, font, key: `overview:${i}` })));
+      .children(o.visuals.map((v, i) => visual(v, { t, width, room: width - 28, font, key: `overview:${i}`, figure })));
   }
 
-  body(board: Board, thread: Thread | null, t: Colors, width: number) {
+  body(board: Board, thread: Thread | null, t: Colors, width: number, figure: Figure) {
     const count = thread?.cards.length ?? 0;
     const reveal = thread ? this.reveals[thread.id] ?? sync(undefined, count) : null;
     const open = Math.min(reveal?.revealed ?? 0, count), left = count - open;
@@ -404,9 +464,9 @@ export default class Focus extends View {
     if (thread && last?.thread === thread.id && open > last.revealed && open > 0) this.scroll.scroll_to_item(first + open - 1);
     this.lastShown = thread ? { thread: thread.id, revealed: open } : null;
     return v_flex().id("focus-cards").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).px(14).py(12).gap(10)
-      .when(Boolean(board.overview), el => el.child(this.overview(board.overview, t, width)))
+      .when(Boolean(board.overview), el => el.child(this.overview(board.overview, t, width, figure)))
       .when(Boolean(banner), el => el.child(banner))
-      .children(thread ? thread.cards.slice(0, open).map((c, i) => this.card(c, i, i === open - 1, thread, t, width)) : [])
+      .children(thread ? thread.cards.slice(0, open).map((c, i) => this.card(c, i, i === open - 1, thread, t, width, figure)) : [])
       .when(Boolean(thread) && count === 0 && !banner && !board.overview, el => el.child(div().text_size(12.5).text_color(t.dim).child("No cards yet")))
       .when(left > 0, el => el.child(h_flex().id("focus-next").h(30).flex_none().px(12).items_center().justify_center().rounded(7)
         .border_1().border_color(t.border).text_size(12.5).text_color(t.muted).cursor_pointer()
@@ -462,6 +522,7 @@ export default class Focus extends View {
     this.syncAnswer(shown);
     const { done, total } = board ? progress(board) : { done: 0, total: 0 };
     this.answered = answeredThread(this.sent, board);
+    const figure: Figure = source => this.figure(source, t, cx);
     const status = checking() ? "working" : agentStatus(this.source, agents(), spaces());
     return v_flex().id("focus-root").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
       .on_size_change((size, cx) => {
@@ -485,7 +546,7 @@ export default class Focus extends View {
       .when(Boolean(board), el => el
         .child(this.header(board, !this.picked || this.picked === auto?.id, t))
         .when(board.threads.length > 0, el => el.child(this.threads(board, shown, t)))
-        .when(Boolean(shown) || Boolean(board.overview), el => el.child(this.body(board, shown, t, width)))
+        .when(Boolean(shown) || Boolean(board.overview), el => el.child(this.body(board, shown, t, width, figure)))
         .when(Boolean(shown) && this.canReply(), el => el.child(this.composer(shown, t))))
       .when(!board && !this.shown, el => el.child(v_flex().p(14).gap(4).text_size(12.5)
         .child(div().text_color(t.muted).child("The questions this conversation is working through show here, one card at a time."))
