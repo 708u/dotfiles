@@ -4,6 +4,8 @@
 import type { Board } from "./state.js";
 
 export const SAMPLE_SHOWN = "transport";
+// A waiting thread the check treats as already answered, so the list builds its answered row.
+export const SAMPLE_ANSWERED = "storage";
 
 export const SAMPLE: Board = {
   title: "Focus panel の設計",
@@ -42,6 +44,7 @@ export const SAMPLE: Board = {
         { id: 7, role: "idea", title: "残りのカードは Next で開く", note: null, visual: null },
       ],
     },
+    { id: "storage", title: "board をどこに保存するか", status: "waiting", outcome: "XDG_STATE_HOME の下でよいか", options: ["よい", "別の場所"], multiple: false, cards: [] },
     { id: "layout", title: "panel のどこに置くか", status: "open", outcome: null, options: [], multiple: false, cards: [] },
     { id: "naming", title: "panel の名前", status: "done", outcome: "Focus にする", options: [], multiple: false, cards: [] },
     { id: "html", title: "HTML で描画する", status: "dropped", outcome: "mod では使えない", options: [], multiple: false, cards: [] },

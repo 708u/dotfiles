@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { combineAnswer, replyText, sendError } from "./reply.js";
+import { answeredThread, combineAnswer, replyBody, replyText, sendError } from "./reply.js";
 
 describe("replyText", () => {
   test("prefixes the thread, and the card when there is one", () => {
@@ -47,6 +47,30 @@ describe("combineAnswer", () => {
 
   test("goes through replyText's cleaning when sent", () => {
     expect(replyText({ thread: "a", card: null }, combineAnswer(options, new Set(["A"]), "x\x1b\ny"))).toBe("[focus-board thread=a] A / x y");
+  });
+});
+
+describe("answeredThread", () => {
+  const board = { rev: 5, threads: [{ id: "a", status: "waiting" }, { id: "b", status: "active" }] };
+
+  test("names the waiting thread an answer was sent to at this revision", () => {
+    expect(answeredThread({ thread: "a", body: "x", rev: 5 }, board)).toBe("a");
+  });
+
+  test("lets go once Claude updates the board, or when the thread isn't waiting", () => {
+    expect(answeredThread({ thread: "a", body: "x", rev: 4 }, board)).toBeNull();
+    expect(answeredThread({ thread: "b", body: "x", rev: 5 }, board)).toBeNull();
+    expect(answeredThread({ thread: "gone", body: "x", rev: 5 }, board)).toBeNull();
+    expect(answeredThread(null, board)).toBeNull();
+    expect(answeredThread({ thread: "a", body: "x", rev: 5 }, null)).toBeNull();
+  });
+});
+
+describe("replyBody", () => {
+  test("is what follows the prefix in replyText", () => {
+    const body = " A\n\tB\x1b ";
+    expect(replyText({ thread: "a", card: null }, body)).toBe(`[focus-board thread=a] ${replyBody(body)}`);
+    expect(replyBody(body)).toBe("A B");
   });
 });
 

@@ -47,6 +47,16 @@ export function pickSource({ props, spaces, panes, terminals, focused }: SourceI
   return latest(inTab.length ? inTab : found);
 }
 
+interface AgentLike { address: string; space: string; status: string }
+
+// The status of the agent in the board owner's terminal. Like a pane's terminal, an agent's address is
+// qualified by the machine its space is on before it is compared.
+export function agentStatus(source: Source | null, agents: AgentLike[], spaces: { id: string; machine: string | null }[]): string | null {
+  if (!source?.terminal) return null;
+  const machines = new Map(spaces.map(s => [s.id, s.machine]));
+  return agents.find(a => address(a.address, machines.get(a.space) ?? null) === source.terminal)?.status ?? null;
+}
+
 // The file to read again: the board moved, or its session wrote a new revision.
 export const sourceKey = (s: Source | null) => s ? JSON.stringify([s.machine, s.path, s.rev]) : null;
 export const boardKey = (s: Source | null) => s ? JSON.stringify([s.machine, s.path]) : null;

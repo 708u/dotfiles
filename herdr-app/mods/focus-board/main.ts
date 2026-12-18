@@ -3,21 +3,22 @@ import { View, div, svg } from "gpui-kit";
 import type { AsyncContext, Color, Context } from "gpui-kit";
 import type { Props } from "gpui-shell";
 import { v_flex, h_flex, ScrollHandle, InputState, Input } from "gpui-base";
-import { spaces, panes, terminals, focused, readTextFile, hc, theme, settings, window, props, checking } from "herdr";
+import { spaces, panes, terminals, focused, agents, readTextFile, hc, theme, settings, window, props, checking } from "herdr";
 import { parseBoard, unresolved, resolved, current, progress } from "./state.js";
 import type { Board, Card, Overview, Role, Status, Thread } from "./state.js";
 import { sync, syncAll, next, unread, cleanReveals } from "./reveal.js";
 import type { Reveals } from "./reveal.js";
-import { pickSource, sourceKey, boardKey } from "./source.js";
+import { pickSource, sourceKey, boardKey, agentStatus } from "./source.js";
 import type { Source } from "./source.js";
-import { SAMPLE, SAMPLE_SHOWN } from "./sample.js";
-import { combineAnswer, replyText, sendError } from "./reply.js";
-import type { ReplyTarget } from "./reply.js";
+import { SAMPLE, SAMPLE_SHOWN, SAMPLE_ANSWERED } from "./sample.js";
+import { answeredThread, combineAnswer, replyBody, replyText, sendError } from "./reply.js";
+import type { ReplyTarget, SentReply } from "./reply.js";
 import { chip, visual } from "./visuals.js";
 import { withAlpha } from "./color.js";
 import type { Colors } from "./visuals.js";
 
 const DEFAULT_WIDTH = 368;
+const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const KEPT_BOARDS = 40;
 
 const ROLE_NAMES: Record<Role, string> = { fact: "Fact", idea: "Idea", decision: "Decision", question: "Question", risk: "Risk" };
@@ -32,6 +33,8 @@ function storedReveals(): Record<string, StoredReveals> {
     return value && typeof value === "object" && !Array.isArray(value) ? value : {};
   } catch { return {}; }
 }
+
+const spinner = (t: Colors) => div().w(14).flex_none().text_center().text_size(13).text_color(t.working).frames(SPINNER, 80);
 
 function statusMark(status: Status, t: Colors) {
   const [glyph, color] = ({
@@ -59,7 +62,8 @@ export default class Focus extends View {
   declare draft: string;
   declare replyTo: { thread: string; card: number; title: string } | null;
   declare sending: boolean;
-  declare sent: { rev: number } | null;
+  declare sent: SentReply | null;
+  declare answered: string | null;
   declare sendFailure: string | null;
   declare answers: { options: InputState; alone: InputState };
   declare answerFocused: boolean;
@@ -73,7 +77,7 @@ export default class Focus extends View {
     this.scroll = ScrollHandle.new();
     this.resolvedOpen = localStorage.getItem("resolved.open") === "true";
     this.source = null; this.inputFocused = false; this.draft = ""; this.replyTo = null;
-    this.sending = false; this.sent = null; this.sendFailure = null;
+    this.sending = false; this.sent = null; this.sendFailure = null; this.answered = null;
     this.input = InputState.new({ placeholder: "Reply about this question…" });
     this.input.on("change", (_e, cx) => { this.draft = this.input.value(); this.sendFailure = null; cx.notify(); });
     this.input.on("submit", (_e, cx) => this.submitDraft(cx));
@@ -92,6 +96,7 @@ export default class Focus extends View {
       // One option picked, so the check builds both looks of a multiple-choice button.
       this.answerFor = SAMPLE_SHOWN;
       this.chosen = new Set(SAMPLE.threads.find(th => th.id === SAMPLE_SHOWN).options.slice(0, 1));
+      this.sent = { thread: SAMPLE_ANSWERED, body: "よい", rev: SAMPLE.rev };
       return;
     }
     // Render runs when the labels change, but nothing promises that for a hidden panel or a layout-named file.
@@ -232,7 +237,7 @@ export default class Focus extends View {
         if (result.code !== 0) { this.sendFailure = sendError(result.stderr); return; }
         onSent?.();
         this.sendFailure = null;
-        this.sent = { rev: this.board?.rev ?? 0 };
+        this.sent = { thread: target.thread, body: replyBody(body), rev: this.board?.rev ?? 0 };
       } catch {
         if (board === this.shown) this.sendFailure = sendError(null);
       } finally {
@@ -263,14 +268,15 @@ export default class Focus extends View {
     const count = selected ? 0 : unread(this.reveals[th.id], th.cards.length);
     const outcome = th.outcome && (th.status === "done" || th.status === "waiting" || th.status === "dropped") ? th.outcome : null;
     const ink = th.status === "done" ? t.muted : th.status === "dropped" ? t.dim : t.foreground;
+    const answered = th.id === this.answered;
     return v_flex().id(`thread-${th.id}`).px(8).py(3).rounded(7).flex_none().cursor_pointer()
       .when(selected, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
       .on_click((_e, cx) => this.pick(th, cx))
       .child(h_flex().h(22).gap(7).items_center()
-        .child(statusMark(th.status, t))
+        .child(answered ? spinner(t) : statusMark(th.status, t))
         .child(div().id(`thread-title-${th.id}`).flex_1().min_w(0).truncate().text_color(ink).tooltip(th.title)
           .when(th.status === "dropped", el => el.line_through()).child(th.title))
-        .when(th.status === "waiting", el => el.child(chip("Needs you", t.blocked)))
+        .when(th.status === "waiting", el => el.child(answered ? chip("Answered", t.working) : chip("Needs you", t.blocked)))
         .when(count > 0, el => el.child(div().id(`thread-unread-${th.id}`).flex_none().text_size(11.5).text_color(t.accent).tooltip(`${count} unread`).child(String(count)))))
       .when(Boolean(outcome), el => el.child(div().id(`thread-outcome-${th.id}`).pl(21).pb(2).truncate().text_size(11.5).text_color(t.muted)
         .tooltip(outcome).child(`→ ${outcome}`)));
@@ -300,6 +306,13 @@ export default class Focus extends View {
   banner(thread: Thread, t: Colors) {
     const look = ({ waiting: ["Needs you", t.blocked], done: ["Resolved", t.done], dropped: ["Dropped", t.dim] } as Partial<Record<Status, [string, Color]>>)[thread.status];
     if (!look || !thread.outcome) return null;
+    // Answered here, before Claude has written to the board: no second answer is offered meanwhile.
+    if (thread.id === this.answered) {
+      return v_flex().p(10).gap(3).flex_none().rounded(8).border_1().border_color(t.working).bg(withAlpha(t.working, "14"))
+        .child(div().text_size(10.5).font_semibold().text_color(t.working).child("Answered · waiting for Claude"))
+        .child(div().text_size(13).child(thread.outcome))
+        .child(div().pt(2).text_size(12.5).text_color(t.muted).child(`You: ${this.sent.body}`));
+    }
     const [label, color] = look;
     return v_flex().p(10).gap(3).flex_none().rounded(8).border_1().border_color(color).bg(withAlpha(color, "14"))
       .child(div().text_size(10.5).font_semibold().text_color(color).child(label))
@@ -322,7 +335,8 @@ export default class Focus extends View {
   // Shown where each reply was sent from: at the bottom composer and under a waiting question's answer.
   sendStatus(where: string, t: Colors) {
     if (this.sendFailure) return div().id(`${where}-send-error`).truncate().text_size(11.5).text_color(t.ansi1).tooltip(this.sendFailure).child(this.sendFailure);
-    return this.sent ? div().text_size(11.5).text_color(t.dim).child("Sent · waiting for Claude") : null;
+    // An answered question says so in its own banner.
+    return this.sent && this.sent.thread !== this.answered ? div().text_size(11.5).text_color(t.dim).child("Sent · waiting for Claude") : null;
   }
 
   answer(thread: Thread, t: Colors) {
@@ -405,9 +419,11 @@ export default class Focus extends View {
     const active = board.threads.find(th => th.status === "active");
     const waiting = board.threads.find(th => th.status === "waiting");
     const now = active ?? waiting;
+    const answered = !active && waiting && waiting.id === this.answered;
+    const [label, color] = active ? ["Now", t.working] : answered ? ["Answered · Claude is working", t.working] : waiting ? ["Needs you", t.blocked] : ["Now", t.dim];
     return v_flex().px(14).pt(6).pb(10).gap(2).flex_none().border_b_1().border_color(t.border)
       .child(h_flex().h(18).gap(6).items_center()
-        .child(div().text_size(10.5).font_semibold().text_color(active ? t.working : waiting ? t.blocked : t.dim).child(active || !waiting ? "Now" : "Needs you"))
+        .child(div().text_size(10.5).font_semibold().text_color(color).child(label))
         .child(div().flex_1())
         .when(!following, el => el.child(div().id("back-to-now").h(18).px(6).flex().items_center().rounded(5).text_size(11).text_color(t.accent)
           .cursor_pointer().hover(s => s.bg(t.hover)).on_click((_e, cx) => { this.picked = null; cx.notify(); }).child("Back to now"))))
@@ -445,6 +461,8 @@ export default class Focus extends View {
     if (this.replyTo && this.replyTo.thread !== shown?.id) this.replyTo = null;
     this.syncAnswer(shown);
     const { done, total } = board ? progress(board) : { done: 0, total: 0 };
+    this.answered = answeredThread(this.sent, board);
+    const status = checking() ? "working" : agentStatus(this.source, agents(), spaces());
     return v_flex().id("focus-root").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
       .on_size_change((size, cx) => {
         if (size.width === this.width) return;
@@ -457,6 +475,10 @@ export default class Focus extends View {
         .when(!bare || Boolean(board), el => el.border_b(1).border_color(t.border))
         .child((bare ? div().font_medium() : div().font_semibold()).child("Focus"))
         .child(div().id("focus-topic").flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).when(Boolean(board?.title), el => el.tooltip(board.title)).child(board?.title ?? ""))
+        .when(status === "working", el => el.child(h_flex().flex_none().gap(4).items_center().text_size(11.5).text_color(t.working)
+          .child(div().text_size(13).frames(SPINNER, 80)).child("Working")))
+        .when(status === "blocked", el => el.child(h_flex().flex_none().gap(5).items_center().text_size(11.5).text_color(t.blocked)
+          .child(div().size(6).rounded_full().bg(t.blocked)).child("Blocked in terminal")))
         .when(total > 0, el => el.child(div().flex_none().text_size(11.5).text_color(t.dim).child(`${done} of ${total} resolved`))))
       .when(Boolean(this.error), el => el.child(div().id("focus-error").flex_none().px(14).py(4).truncate().text_size(11.5).text_color(t.ansi1)
         .tooltip(this.error).child(this.error)))

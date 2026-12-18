@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { PaneInfo, SpaceInfo } from "herdr";
-import { boardKey, pickSource, sourceKey } from "./source.js";
+import { agentStatus, boardKey, pickSource, sourceKey } from "./source.js";
 
 const space = (id: string, active: boolean, tabs: [string, boolean][], machine: string | null = null) =>
   ({ id, active, machine, tabs: tabs.map(([tab, on]) => ({ id: tab, active: on })) }) as unknown as SpaceInfo;
@@ -47,6 +47,28 @@ describe("pickSource", () => {
       focused: { terminal: "t7" },
     });
     expect(remote).toEqual({ machine: "vps", path: "/home/me/b.json", rev: "5", terminal: "vps/t7" });
+  });
+});
+
+describe("agentStatus", () => {
+  const local = { machine: null as string | null, path: "/b.json", rev: "1", terminal: "t1" };
+  const remote = { machine: "vps", path: "/b.json", rev: "1", terminal: "vps/t7" };
+  const spaces = [{ id: "s1", machine: null as string | null }, { id: "vps/s2", machine: "vps" }];
+
+  test("finds the owner's agent on this machine", () => {
+    expect(agentStatus(local, [{ address: "t2", space: "s1", status: "idle" }, { address: "t1", space: "s1", status: "working" }], spaces)).toBe("working");
+  });
+
+  test("qualifies a remote agent by its space's machine", () => {
+    expect(agentStatus(remote, [{ address: "t7", space: "vps/s2", status: "blocked" }], spaces)).toBe("blocked");
+    expect(agentStatus(remote, [{ address: "vps/t7", space: "vps/s2", status: "working" }], spaces)).toBe("working");
+    expect(agentStatus(remote, [{ address: "t7", space: "s1", status: "working" }], spaces)).toBeNull();
+  });
+
+  test("is null without an owner terminal or a matching agent", () => {
+    expect(agentStatus(null, [], spaces)).toBeNull();
+    expect(agentStatus({ ...local, terminal: null }, [{ address: "t1", space: "s1", status: "working" }], spaces)).toBeNull();
+    expect(agentStatus(local, [], spaces)).toBeNull();
   });
 });
 
