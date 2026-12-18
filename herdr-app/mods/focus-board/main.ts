@@ -15,7 +15,7 @@ import { SAMPLE, SAMPLE_SHOWN, SAMPLE_ANSWERED, SAMPLE_CONFIRM } from "./sample.
 import { livePending, pressOption } from "./choice.js";
 import type { PendingChoice } from "./choice.js";
 import { answeredThread, combineAnswer, replyBody, replyText, sendError } from "./reply.js";
-import { BAND_MIN_HEIGHT, layoutFor } from "./layout.js";
+import { layoutFor } from "./layout.js";
 import type { ReplyTarget, SentReply } from "./reply.js";
 import { chip, visual } from "./visuals.js";
 import type { Figure } from "./visuals.js";
@@ -531,42 +531,28 @@ export default class Focus extends View {
   }
 
   // Everything under the "Now" row, arranged for the width. live: false builds a layout without the
-  // input states, which can each be shown only once, for a check to try the other arrangements.
+  // input states, which can each be shown only once, for a check to try the other arrangement.
   arrangement(board: Board, shown: Thread | null, t: Colors, width: number, figure: Figure, live: boolean) {
     const layout = layoutFor(width);
     const banner = shown ? this.banner(shown, t, live) : null;
     const composer = live && shown && this.canReply() ? this.composer(shown, t) : null;
-    const list = board.threads.length > 0;
-    if (layout.kind === "wide") {
+    const body = layout.kind === "side" ? layout.body : width;
+    const content = Boolean(shown) || Boolean(board.overview);
+    // The question stays above the scrolling area, and the reply field below it.
+    const column = v_flex().flex_1().min_w(0).min_h(0)
+      .when(Boolean(banner), el => el.child(div().flex_none().px(14).pt(12).child(banner)))
+      .when(content, el => el.child(this.cardsArea(board, shown, t, body, figure, { overview: true, banner: Boolean(banner), live })))
+      .when(Boolean(composer), el => el.child(composer));
+    if (layout.kind === "side") {
       return h_flex().flex_1().min_h(0).items_stretch()
-        .child(v_flex().w(layout.left).flex_none().min_h(0)
-          .when(list, el => el.child(this.threads(board, shown, t, Boolean(board.overview))))
-          .when(Boolean(board.overview), el => el.child(v_flex().id("focus-overview").flex_1().min_h(0).overflow_y_scrollbar().px(14).py(12)
-            .child(this.overview(board.overview, t, layout.left, figure, false)))))
-        .child(v_flex().flex_1().min_w(0).min_h(0).border_l(1).border_color(t.border)
-          .when(Boolean(banner), el => el.child(div().flex_none().px(14).pt(12).child(banner)))
-          .when(Boolean(shown), el => el.child(this.cardsArea(board, shown, t, layout.right, figure, { overview: false, banner: Boolean(banner), live })))
-          .when(Boolean(composer), el => el.child(composer)));
-    }
-    if (layout.kind === "medium") {
-      // The band is as tall as the list: the question beside it scrolls inside an absolutely placed
-      // area, so a long question doesn't push the overview down.
-      const side = banner ?? (shown ? v_flex().gap(2)
-        .child(div().text_size(13).font_semibold().child(shown.title))
-        .child(div().text_size(12.5).text_color(t.dim).child("No question waiting")) : null);
-      return v_flex().flex_1().min_h(0)
-        .when(list, el => el.child(h_flex().flex_none().min_h(BAND_MIN_HEIGHT).items_stretch().border_b_1().border_color(t.border)
-          .child(div().w(layout.list).flex_none().child(this.threads(board, shown, t, false)))
-          .child(div().relative().flex_1().min_w(0).border_l(1).border_color(t.border)
-            .child(v_flex().id("focus-band").absolute().inset_0().overflow_y_scrollbar().p(10).when(Boolean(side), el => el.child(side))))))
-        .when(Boolean(shown) || Boolean(board.overview), el => el.child(this.cardsArea(board, shown, t, width, figure, { overview: true, banner: Boolean(banner), live })))
-        .when(Boolean(composer), el => el.child(composer));
+        // The sidebar scrolls as a whole, so the resolved topics need no scrolling area of their own.
+        .child(v_flex().id("focus-sidebar").w(layout.sidebar).flex_none().min_h(0).overflow_y_scrollbar()
+          .when(board.threads.length > 0, el => el.child(this.threads(board, shown, t, false, false))))
+        .child(column.border_l(1).border_color(t.border));
     }
     return v_flex().flex_1().min_h(0)
-      .when(list, el => el.child(this.threads(board, shown, t, true)))
-      .when(Boolean(banner), el => el.child(div().flex_none().px(14).pt(12).child(banner)))
-      .when(Boolean(shown) || Boolean(board.overview), el => el.child(this.cardsArea(board, shown, t, width, figure, { overview: true, banner: Boolean(banner), live })))
-      .when(Boolean(composer), el => el.child(composer));
+      .when(board.threads.length > 0, el => el.child(this.threads(board, shown, t, true, true)))
+      .child(column);
   }
 
   header(board: Board, following: boolean, t: Colors) {
@@ -585,7 +571,8 @@ export default class Focus extends View {
   }
 
   // divided: a line under the list, where nothing else separates it from what follows.
-  threads(board: Board, shown: Thread, t: Colors, divided: boolean) {
+  // capped: the resolved topics scroll on their own, when nothing around the list scrolls.
+  threads(board: Board, shown: Thread, t: Colors, divided: boolean, capped: boolean) {
     const done = resolved(board);
     return v_flex().px(6).py(6).gap(1).flex_none().when(divided, el => el.border_b_1().border_color(t.border))
       .children(unresolved(board).map(th => this.threadRow(th, shown, t)))
@@ -600,7 +587,8 @@ export default class Focus extends View {
         .child(div().text_color(t.dim).child(String(done.length)))
         .child(div().flex_1())
         .child(svg(`mods/workspace-chrome/chevron-${this.resolvedOpen ? "down" : "right"}.svg`).size(13).text_color(t.dim))))
-      .when(done.length > 0 && this.resolvedOpen, el => el.child(v_flex().id("resolved-list").max_h(168).overflow_y_scrollbar().gap(1)
+      .when(done.length > 0 && this.resolvedOpen, el => el.child(v_flex().id("resolved-list").gap(1)
+        .when(capped, el => el.max_h(168).overflow_y_scrollbar())
         .children(done.map(th => this.threadRow(th, shown, t)))));
   }
 
@@ -642,11 +630,10 @@ export default class Focus extends View {
       .when(Boolean(board), el => el
         .child(this.header(board, !this.picked || this.picked === auto?.id, t))
         .child(this.arrangement(board, shown, t, width, figure, true))
-        // A check renders once at the default width: the other arrangements and the other waiting
+        // A check renders once at the default width: the side-by-side arrangement and the other waiting
         // questions' cards are added so that it builds them too.
         .when(checking(), el => el
-          .child(div().id("check-medium").child(this.arrangement(board, shown, t, 800, figure, false)))
-          .child(div().id("check-wide").child(this.arrangement(board, shown, t, 1200, figure, false)))
+          .child(div().id("check-side").child(this.arrangement(board, shown, t, 1000, figure, false)))
           .children(board.threads.filter(th => th.status === "waiting" && th.id !== shown?.id).map(th => this.banner(th, t, false)))))
       .when(!board && !this.shown, el => el.child(v_flex().p(14).gap(4).text_size(12.5)
         .child(div().text_color(t.muted).child("The questions this conversation is working through show here, one card at a time."))
