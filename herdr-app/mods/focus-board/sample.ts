@@ -21,7 +21,7 @@ export const SAMPLE: Board = {
       title: "1 枚のカードの情報量",
       status: "active",
       outcome: null,
-      options: [],
+      options: [], multiple: false,
       cards: [{ id: 8, role: "idea", title: "幅の上限を CLI で検証する", note: null, visual: null }],
     },
     {
@@ -30,6 +30,7 @@ export const SAMPLE: Board = {
       status: "waiting",
       outcome: "更新の通知に label を使ってよいか",
       options: ["label にする", "watchFolder にする", "もう少し調べる"],
+      multiple: true,
       cards: [
         { id: 1, role: "fact", title: "mod は HTML を描画できない", note: "GPUI の要素を組み立てて描画する", visual: { type: "flow", nodes: ["Claude Code", "状態ファイル", "Focus panel"], edges: ["書く", "読む"], highlight: 1 } },
         { id: 2, role: "idea", title: "更新は terminal の label で知らせる", note: null, visual: { type: "compare", options: [{ name: "label", points: ["render で差分を検出できる", "remote でも同じ"], chosen: true }, { name: "watchFolder", points: ["ローカルのみ"], chosen: false }] } },
@@ -41,8 +42,8 @@ export const SAMPLE: Board = {
         { id: 7, role: "idea", title: "残りのカードは Next で開く", note: null, visual: null },
       ],
     },
-    { id: "layout", title: "panel のどこに置くか", status: "open", outcome: null, options: [], cards: [] },
-    { id: "naming", title: "panel の名前", status: "done", outcome: "Focus にする", options: [], cards: [] },
-    { id: "html", title: "HTML で描画する", status: "dropped", outcome: "mod では使えない", options: [], cards: [] },
+    { id: "layout", title: "panel のどこに置くか", status: "open", outcome: null, options: [], multiple: false, cards: [] },
+    { id: "naming", title: "panel の名前", status: "done", outcome: "Focus にする", options: [], multiple: false, cards: [] },
+    { id: "html", title: "HTML で描画する", status: "dropped", outcome: "mod では使えない", options: [], multiple: false, cards: [] },
   ],
 };

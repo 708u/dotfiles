@@ -14,6 +14,13 @@ export function replyText(target: ReplyTarget, body: string): string | null {
   return `[focus-board thread=${target.thread}${card}] ${text}`;
 }
 
+// One answer from the options picked, in the board's order, and what the person typed after them.
+export function combineAnswer(options: string[], picked: ReadonlySet<string>, typed: string): string | null {
+  const parts = options.filter(o => picked.has(o));
+  if (typed.trim()) parts.push(typed.trim());
+  return parts.length ? parts.join(" / ") : null;
+}
+
 export function sendError(stderr: string | null | undefined): string {
   return (stderr ?? "").split("\n").map(line => line.trim()).find(Boolean) ?? "Could not send";
 }

@@ -204,6 +204,32 @@ describe("table", () => {
   });
 });
 
+describe("multiple", () => {
+  test("wait stores it and the summary marks the options", () => {
+    const board = ok([{ op: "wait", id: "a", ask: "どれ?", options: ["x", "y"], multiple: true }], base());
+    expect(board.threads[0].multiple).toBe(true);
+    expect(summary(board, false)).toContain("  options (multiple): x | y");
+    expect(ok([{ op: "wait", id: "a", ask: "?", options: ["x", "y"] }], base()).threads[0].multiple).toBe(false);
+  });
+
+  test("goes back to false wherever the options are cleared", () => {
+    const waiting = () => ok([{ op: "wait", id: "a", ask: "?", options: ["x", "y"], multiple: true }], base());
+    for (const op of [{ op: "wait", id: "a", ask: "?" }, { op: "focus", id: "a" }, { op: "resolve", id: "a", outcome: "x" }, { op: "drop", id: "a", reason: "x" }, { op: "reopen", id: "a" }]) {
+      expect(ok([op], waiting()).threads[0].multiple).toBe(false);
+    }
+  });
+
+  test("needs options and a boolean", () => {
+    expect(run([{ op: "wait", id: "a", ask: "?", multiple: true }], base()).errors).toEqual(["ops[0] wait.multiple: options が無いときは true にできません"]);
+    expect(run([{ op: "wait", id: "a", ask: "?", options: ["x", "y"], multiple: "yes" }], base()).errors).toEqual(["ops[0] wait.multiple: true か false で指定してください"]);
+  });
+
+  test("a board written before it existed still loads", () => {
+    const old = { version: 1, title: "t", rev: 1, next_card: 1, threads: [{ id: "a", title: "A", status: "waiting", outcome: "?", options: ["x", "y"], cards: [] as unknown[] }] };
+    expect(fromJSON(old).threads[0].multiple).toBe(false);
+  });
+});
+
 describe("cards", () => {
   test("numbers cards from next_card", () => {
     const board = ok([
@@ -266,7 +292,7 @@ describe("cards", () => {
 
   test("names unknown fields so a typo isn't silently dropped", () => {
     expect(run([{ op: "wait", id: "a", outcome: "?" }], base()).errors).toEqual([
-      "ops[0] wait.outcome: 未知の項目です (使える項目: id, ask, options)",
+      "ops[0] wait.outcome: 未知の項目です (使える項目: id, ask, options, multiple)",
       "ops[0] wait.ask: 必須の項目です",
     ]);
   });

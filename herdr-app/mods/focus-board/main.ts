@@ -11,7 +11,7 @@ import type { Reveals } from "./reveal.js";
 import { pickSource, sourceKey, boardKey } from "./source.js";
 import type { Source } from "./source.js";
 import { SAMPLE, SAMPLE_SHOWN } from "./sample.js";
-import { replyText, sendError } from "./reply.js";
+import { combineAnswer, replyText, sendError } from "./reply.js";
 import type { ReplyTarget } from "./reply.js";
 import { chip, visual } from "./visuals.js";
 import { withAlpha } from "./color.js";
@@ -65,6 +65,7 @@ export default class Focus extends View {
   declare answerFocused: boolean;
   declare answerDraft: string;
   declare answerFor: string | null;
+  declare chosen: Set<string>;
 
   init(_props: Props | undefined, cx: AsyncContext) {
     this.board = null; this.shown = null; this.wanted = null; this.lastText = undefined;
@@ -79,7 +80,7 @@ export default class Focus extends View {
     this.input.on("focus", (_e, cx) => { this.inputFocused = true; cx.notify(); });
     this.input.on("blur", (_e, cx) => { this.inputFocused = false; cx.notify(); });
     // A placeholder is fixed when the state is made, so each wording gets its own state.
-    this.answerFocused = false; this.answerDraft = ""; this.answerFor = null;
+    this.answerFocused = false; this.answerDraft = ""; this.answerFor = null; this.chosen = new Set();
     this.answers = { options: this.answerState("Or type your answer…"), alone: this.answerState("Type your answer…") };
     if (checking()) {
       // Every card but the last open, so a check builds each visual and the Next button.
@@ -88,6 +89,9 @@ export default class Focus extends View {
       this.picked = SAMPLE_SHOWN;
       const card = SAMPLE.threads.find(th => th.id === SAMPLE_SHOWN).cards[0];
       this.replyTo = { thread: SAMPLE_SHOWN, card: card.id, title: card.title };
+      // One option picked, so the check builds both looks of a multiple-choice button.
+      this.answerFor = SAMPLE_SHOWN;
+      this.chosen = new Set(SAMPLE.threads.find(th => th.id === SAMPLE_SHOWN).options.slice(0, 1));
       return;
     }
     // Render runs when the labels change, but nothing promises that for a hidden panel or a layout-named file.
@@ -118,6 +122,7 @@ export default class Focus extends View {
     const waiting = thread?.status === "waiting" ? thread.id : null;
     if (waiting === this.answerFor) return;
     this.answerFor = waiting;
+    this.chosen = new Set();
     if (!this.answerDraft) return;
     this.answers.options.set_value("");
     this.answers.alone.set_value("");
@@ -128,10 +133,21 @@ export default class Focus extends View {
     const thread = this.shownThread();
     if (thread?.status !== "waiting") return;
     const state = this.answerInput(thread);
-    this.send({ thread: thread.id, card: null }, state.value(), cx, () => {
+    const body = thread.multiple ? combineAnswer(thread.options, this.chosen, state.value()) : state.value();
+    if (body === null) return;
+    this.send({ thread: thread.id, card: null }, body, cx, () => {
       state.set_value("");
       this.answerDraft = "";
+      this.chosen = new Set();
     });
+  }
+
+  toggleOption(option: string, cx: Context) {
+    if (this.sending) return;
+    const next = new Set(this.chosen);
+    if (!next.delete(option)) next.add(option);
+    this.chosen = next;
+    cx.notify();
   }
 
   refresh(cx: Context, tick = false) {
@@ -289,12 +305,17 @@ export default class Focus extends View {
       .child(div().text_size(10.5).font_semibold().text_color(color).child(label))
       .child(div().text_size(13).child(thread.outcome))
       .when(thread.status === "waiting" && thread.options.length > 0 && this.canReply(), el => el.child(h_flex().flex_wrap().gap(6).pt(4)
-        .children(thread.options.map((option, i) => div().id(`option-${thread.id}-${i}`).px(10).py(4).rounded(7)
-          .border_1().border_color(color).bg(t.background).text_size(12.5)
-          .when(this.sending, b => b.opacity(0.5))
-          .when(!this.sending, b => b.cursor_pointer().hover(s => s.bg(withAlpha(color, "26"))))
-          .on_click((_e, cx) => this.send({ thread: thread.id, card: null }, option, cx))
-          .child(option)))))
+        .children(thread.options.map((option, i) => {
+          const on = thread.multiple && this.chosen.has(option);
+          return div().id(`option-${thread.id}-${i}`).px(10).py(4).rounded(7).border_1().text_size(12.5)
+            .border_color(thread.multiple && !on ? t.input : color).bg(on ? withAlpha(color, "26") : t.background)
+            .when(on, b => b.font_medium())
+            .when(this.sending, b => b.opacity(0.5))
+            .when(!this.sending, b => b.cursor_pointer().hover(s => s.bg(withAlpha(color, "26"))))
+            .on_click((_e, cx) => thread.multiple ? this.toggleOption(option, cx) : this.send({ thread: thread.id, card: null }, option, cx))
+            .child(on ? `✓ ${option}` : option);
+        }))))
+      .when(thread.status === "waiting" && thread.multiple && this.canReply(), el => el.child(div().text_size(11.5).text_color(t.muted).child("Select any, then Send")))
       .when(thread.status === "waiting" && this.canReply(), el => el.child(this.answer(thread, t)));
   }
 
@@ -305,7 +326,8 @@ export default class Focus extends View {
   }
 
   answer(thread: Thread, t: Colors) {
-    const ready = this.answerDraft.trim() !== "" && !this.sending;
+    const picked = thread.multiple && thread.options.some(o => this.chosen.has(o));
+    const ready = (this.answerDraft.trim() !== "" || picked) && !this.sending;
     const status = this.sendStatus("focus-answer", t);
     const state = this.answerInput(thread);
     return v_flex().gap(4).pt(4)

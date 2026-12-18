@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { replyText, sendError } from "./reply.js";
+import { combineAnswer, replyText, sendError } from "./reply.js";
 
 describe("replyText", () => {
   test("prefixes the thread, and the card when there is one", () => {
@@ -28,6 +28,25 @@ describe("terminal safety", () => {
 
   test("names the card only when its id is a positive integer", () => {
     for (const card of [0, -1, 1.5, Number.NaN]) expect(replyText({ thread: "a", card }, "x")).toBe("[focus-board thread=a] x");
+  });
+});
+
+describe("combineAnswer", () => {
+  const options = ["A", "B", "C"];
+
+  test("joins the picked options in the board's order, then the typed text", () => {
+    expect(combineAnswer(options, new Set(["C", "A"]), "")).toBe("A / C");
+    expect(combineAnswer(options, new Set(["B"]), "  理由も書く ")).toBe("B / 理由も書く");
+    expect(combineAnswer(options, new Set(), "自由入力だけ")).toBe("自由入力だけ");
+  });
+
+  test("ignores picks no longer on the board and is null with nothing to send", () => {
+    expect(combineAnswer(options, new Set(["gone"]), "")).toBeNull();
+    expect(combineAnswer(options, new Set(), "  ")).toBeNull();
+  });
+
+  test("goes through replyText's cleaning when sent", () => {
+    expect(replyText({ thread: "a", card: null }, combineAnswer(options, new Set(["A"]), "x\x1b\ny"))).toBe("[focus-board thread=a] A / x y");
   });
 });
 

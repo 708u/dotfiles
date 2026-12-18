@@ -99,6 +99,19 @@ describe("options", () => {
   });
 });
 
+describe("multiple", () => {
+  test("is true only on a waiting thread with options", () => {
+    const board = normalizeBoard({ threads: [
+      thread("w", "waiting", { options: ["A", "B"], multiple: true }),
+      thread("n", "waiting", { options: [], multiple: true }),
+      thread("o", "open", { options: ["A"], multiple: true }),
+      thread("s", "waiting", { options: ["A"], multiple: "yes" }),
+      thread("old", "waiting", { options: ["A"] }),
+    ] });
+    expect(board.threads.map(t => t.multiple)).toEqual([true, false, false, false, false]);
+  });
+});
+
 describe("ordering", () => {
   const board = normalizeBoard({ threads: [thread("d1", "done"), thread("o1", "open"), thread("w1", "waiting"), thread("x", "dropped"), thread("a", "active"), thread("o2", "open"), thread("d2", "done")] });
 

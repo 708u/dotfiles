@@ -15,7 +15,7 @@ export type Visual =
   | { type: "table"; columns: string[]; rows: string[][] };
 
 export interface Card { id: number; role: Role; title: string; note: string | null; visual: Visual | null }
-export interface Thread { id: string; title: string; status: Status; outcome: string | null; options: string[]; cards: Card[] }
+export interface Thread { id: string; title: string; status: Status; outcome: string | null; options: string[]; multiple: boolean; cards: Card[] }
 export interface Overview { text: string; visuals: Visual[] }
 export interface Board { version: 1; title: string; rev: number; next_card: number; overview: Overview | null; threads: Thread[] }
 
@@ -76,7 +76,7 @@ const FIELDS: Record<string, string[]> = {
   thread: ["id", "title"],
   focus: ["id"],
   card: ["thread", "role", "title", "note", "visual"],
-  wait: ["id", "ask", "options"],
+  wait: ["id", "ask", "options", "multiple"],
   resolve: ["id", "outcome"],
   drop: ["id", "reason"],
   reopen: ["id"],
@@ -133,6 +133,7 @@ export function fromJSON(value: unknown): Board | null {
       status: STATUSES.includes(t.status as Status) ? t.status as Status : "open",
       outcome: typeof t.outcome === "string" ? t.outcome : null,
       options: Array.isArray(t.options) ? t.options.filter((o): o is string => typeof o === "string") : [],
+      multiple: t.multiple === true,
       cards,
     }];
   });
@@ -364,7 +365,7 @@ export function applyOps(input: Board, ops: unknown): { board: Board; errors: st
         apply(() => {
           const thread = board.threads.find(t => t.id === id);
           if (thread) thread.title = title;
-          else board.threads.push({ id: id as string, title, status: "open", outcome: null, options: [], cards: [] });
+          else board.threads.push({ id: id as string, title, status: "open", outcome: null, options: [], multiple: false, cards: [] });
         });
         break;
       }
@@ -378,6 +379,7 @@ export function applyOps(input: Board, ops: unknown): { board: Board; errors: st
           thread.status = "active";
           thread.outcome = null;
           thread.options = [];
+          thread.multiple = false;
         });
         break;
       }
@@ -388,10 +390,13 @@ export function applyOps(input: Board, ops: unknown): { board: Board; errors: st
         const thread = find("id", op.id);
         const outcome = check.text(`${name}.${field}`, op[field], `${name}.${field}` as WidthKey);
         const options = name === "wait" ? choices(check, op.options) : [];
+        const multiple = name === "wait" && check.bool("wait.multiple", op.multiple);
+        if (multiple && !options.length) check.fail("wait.multiple", "options が無いときは true にできません");
         apply(() => {
           thread.status = ({ wait: "waiting", resolve: "done", drop: "dropped" } as const)[name];
           thread.outcome = outcome;
           thread.options = options;
+          thread.multiple = multiple;
         });
         break;
       }
@@ -401,6 +406,7 @@ export function applyOps(input: Board, ops: unknown): { board: Board; errors: st
           thread.status = "open";
           thread.outcome = null;
           thread.options = [];
+          thread.multiple = false;
         });
         break;
       }
@@ -454,7 +460,7 @@ export function summary(board: Board, withCards: boolean): string {
   for (const status of ORDER) {
     for (const t of board.threads.filter(t => t.status === status)) {
       lines.push(`${t.status.padEnd(7)} ${t.id}  ${t.title}${t.outcome ? `  → ${t.outcome}` : ""}  (cards ${t.cards.length})`);
-      if (t.options.length) lines.push(`  options: ${t.options.join(" | ")}`);
+      if (t.options.length) lines.push(`  options${t.multiple ? " (multiple)" : ""}: ${t.options.join(" | ")}`);
       if (withCards) for (const c of t.cards) lines.push(`  #${c.id} ${c.role}: ${c.title}`);
     }
   }
