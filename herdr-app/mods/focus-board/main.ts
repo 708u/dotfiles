@@ -51,6 +51,7 @@ export default class Focus extends View {
   declare picked: string | null;
   declare lastShown: { thread: string; revealed: number } | null;
   declare resolvedOpen: boolean;
+  declare overviewOpen: boolean;
   declare width: number | null;
   declare scroll: ScrollHandle;
   declare source: Source | null;
@@ -71,6 +72,7 @@ export default class Focus extends View {
     this.reading = false; this.error = null; this.reveals = {}; this.picked = null; this.lastShown = null; this.width = null;
     this.scroll = ScrollHandle.new();
     this.resolvedOpen = localStorage.getItem("resolved.open") === "true";
+    this.overviewOpen = localStorage.getItem("overview.open") !== "false";
     this.source = null; this.inputFocused = false; this.draft = ""; this.replyTo = null;
     this.sending = false; this.sent = null; this.sendFailure = null;
     this.input = InputState.new({ placeholder: "Reply about this question…" });
@@ -368,6 +370,23 @@ export default class Focus extends View {
         .child(`Next (${left} more)`)));
   }
 
+  overview(board: Board, t: Colors, width: number) {
+    const o = board.overview;
+    return v_flex().px(6).pt(4).pb(8).gap(4).flex_none().border_b_1().border_color(t.border)
+      .child(h_flex().id("overview-toggle").h(24).px(8).gap(7).flex_none().items_center().rounded(7).cursor_pointer().hover(s => s.bg(t.hover))
+        .on_click((_e, cx) => {
+          this.overviewOpen = !this.overviewOpen;
+          if (!checking()) localStorage.setItem("overview.open", String(this.overviewOpen));
+          cx.notify();
+        })
+        .child(div().text_size(10.5).font_semibold().text_color(t.dim).child("Overview"))
+        .child(div().flex_1())
+        .child(svg(`mods/workspace-chrome/chevron-${this.overviewOpen ? "down" : "right"}.svg`).size(13).text_color(t.dim)))
+      .when(this.overviewOpen, el => el.child(v_flex().px(8).gap(8)
+        .child(div().text_size(13).text_color(t.foreground).child(o.text))
+        .when(Boolean(o.visual), el => el.child(visual(o.visual, { t, width, font: settings().font_family as string, key: "overview" })))));
+  }
+
   header(board: Board, following: boolean, t: Colors) {
     const active = board.threads.find(th => th.status === "active");
     const waiting = board.threads.find(th => th.status === "waiting");
@@ -428,6 +447,7 @@ export default class Focus extends View {
       .when(Boolean(this.error), el => el.child(div().id("focus-error").flex_none().px(14).py(4).truncate().text_size(11.5).text_color(t.ansi1)
         .tooltip(this.error).child(this.error)))
       .when(Boolean(board), el => el
+        .when(Boolean(board.overview), el => el.child(this.overview(board, t, width)))
         .child(this.header(board, !this.picked || this.picked === auto?.id, t))
         .when(board.threads.length > 0, el => el.child(this.threads(board, shown, t)))
         .when(Boolean(shown), el => el.child(this.cards(shown, t, width)))

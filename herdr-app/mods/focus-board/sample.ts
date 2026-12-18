@@ -8,6 +8,10 @@ export const SAMPLE_SHOWN = "transport";
 export const SAMPLE: Board = {
   title: "Focus panel の設計",
   rev: 1,
+  overview: {
+    text: "Claude Code の会話を問いごとに分け、herdr-app の panel に 1 枚ずつ表示する仕組みを設計している",
+    visual: { type: "flow", nodes: ["会話", "board", "Focus panel"], edges: ["分ける", "表示する"], highlight: 2 },
+  },
   threads: [
     {
       id: "limits",

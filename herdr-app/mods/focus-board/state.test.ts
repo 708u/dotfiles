@@ -38,7 +38,21 @@ describe("normalizeBoard", () => {
     expect(parseBoard("{")).toBeNull();
     expect(parseBoard("[]")).toBeNull();
     expect(parseBoard(JSON.stringify({ version: 2, threads: [] }))).toBeNull();
-    expect(parseBoard(JSON.stringify({ version: 1 }))).toEqual({ title: "", rev: 0, threads: [] });
+    expect(parseBoard(JSON.stringify({ version: 1 }))).toEqual({ title: "", rev: 0, overview: null, threads: [] });
+  });
+});
+
+describe("overview", () => {
+  test("reads the text and normalizes the visual", () => {
+    const board = normalizeBoard({ overview: { text: "今の話題", visual: { type: "list", items: ["a", 3, "b"] } } });
+    expect(board.overview).toEqual({ text: "今の話題", visual: { type: "list", items: ["a", "b"], ordered: false } });
+    expect(normalizeBoard({ overview: { text: "x", visual: { type: "chart" } } }).overview).toEqual({ text: "x", visual: null });
+  });
+
+  test("is null without a text", () => {
+    for (const overview of [undefined, null, "x", { text: 3 }, { text: "" }, { visual: { type: "list", items: ["a"] } }]) {
+      expect(normalizeBoard({ overview }).overview).toBeNull();
+    }
   });
 });
 
@@ -92,6 +106,7 @@ describe("boards the CLI writes", () => {
   test("survive normalization unchanged", () => {
     const { board, errors } = applyOps(emptyBoard(), [
       { op: "board", title: "会話の主題" },
+      { op: "overview", text: "届け方を話している", visual: { type: "change", before: "前", after: "後" } },
       { op: "thread", id: "transport", title: "データをどう届けるか" },
       { op: "thread", id: "ask", title: "置き場所" },
       { op: "focus", id: "transport" },
@@ -102,6 +117,7 @@ describe("boards the CLI writes", () => {
     expect(errors).toEqual([]);
     const read = normalizeBoard(JSON.parse(JSON.stringify(board)));
     expect(read.title).toBe("会話の主題");
+    expect(read.overview).toEqual({ text: "届け方を話している", visual: { type: "change", before: "前", after: "後" } });
     expect(read.threads.map(t => [t.id, t.status, t.outcome, t.options, t.cards.length])).toEqual([["transport", "active", null, [], 2], ["ask", "waiting", "panel でよいか", ["よい", "別の場所"], 0]]);
     expect(read.threads[0].cards[0].visual).toEqual({ type: "flow", nodes: ["A", "B"], edges: ["書く"], highlight: null });
     expect(read.threads[0].cards[1]).toEqual({ id: 2, role: "decision", title: "label で知らせる", note: "補足", visual: { type: "code", lang: "sh", text: "hc label t1 a=b" } });

@@ -15,12 +15,14 @@ export type Visual =
 
 export interface Card { id: number; role: Role; title: string; note: string | null; visual: Visual | null }
 export interface Thread { id: string; title: string; status: Status; outcome: string | null; options: string[]; cards: Card[] }
-export interface Board { version: 1; title: string; rev: number; next_card: number; threads: Thread[] }
+export interface Overview { text: string; visual: Visual | null }
+export interface Board { version: 1; title: string; rev: number; next_card: number; overview: Overview | null; threads: Thread[] }
 
 export const LIMITS = {
   // Display width: East Asian wide characters count 2.
   width: {
     "board.title": 60,
+    "overview.text": 200,
     "thread.title": 56,
     "wait.ask": 80,
     "resolve.outcome": 80,
@@ -64,6 +66,7 @@ const CONTROL = /[\x00-\x1f\x7f-\x9f]/;
 
 const FIELDS: Record<string, string[]> = {
   board: ["title"],
+  overview: ["text", "visual"],
   thread: ["id", "title"],
   focus: ["id"],
   card: ["thread", "role", "title", "note", "visual"],
@@ -99,7 +102,7 @@ export function width(text: string): number {
   return w;
 }
 
-export const emptyBoard = (): Board => ({ version: 1, title: "", rev: 0, next_card: 1, threads: [] });
+export const emptyBoard = (): Board => ({ version: 1, title: "", rev: 0, next_card: 1, overview: null, threads: [] });
 
 type Raw = Record<string, unknown>;
 const isObject = (value: unknown): value is Raw => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -127,11 +130,15 @@ export function fromJSON(value: unknown): Board | null {
     }];
   });
   const highest = Math.max(0, ...threads.flatMap(t => t.cards.map(c => c.id)));
+  const overview = isObject(value.overview) && typeof value.overview.text === "string"
+    ? { text: value.overview.text, visual: isObject(value.overview.visual) ? value.overview.visual as unknown as Visual : null }
+    : null;
   return {
     version: 1,
     title: typeof value.title === "string" ? value.title : "",
     rev: Number.isFinite(value.rev) ? value.rev as number : 0,
     next_card: Math.max(Number.isInteger(value.next_card) ? value.next_card as number : 1, highest + 1),
+    overview,
     threads,
   };
 }
@@ -205,8 +212,7 @@ class Check {
   }
 }
 
-function visual(check: Check, value: unknown): Visual | null {
-  const at = "card.visual";
+function visual(check: Check, value: unknown, at = "card.visual"): Visual | null {
   if (value === undefined || value === null) return null;
   if (!isObject(value)) {
     check.fail(at, "オブジェクトか null で指定してください");
@@ -388,6 +394,12 @@ export function applyOps(input: Board, ops: unknown): { board: Board; errors: st
         });
         break;
       }
+      case "overview": {
+        const text = check.text("overview.text", op.text, "overview.text");
+        const shape = visual(check, op.visual, "overview.visual");
+        apply(() => { board.overview = { text, visual: shape }; });
+        break;
+      }
       case "reset":
         apply(() => { board = { ...emptyBoard(), rev: board.rev, next_card: board.next_card }; });
         break;
@@ -409,6 +421,7 @@ export function summary(board: Board, withCards: boolean): string {
   const done = board.threads.filter(t => t.status === "done").length;
   const total = board.threads.filter(t => t.status !== "dropped").length;
   const lines = [`${board.title || "(no title)"}  resolved ${done}/${total}`];
+  if (board.overview) lines.push(`overview: ${board.overview.text}${board.overview.visual ? `  [${board.overview.visual.type}]` : ""}`);
   for (const status of ORDER) {
     for (const t of board.threads.filter(t => t.status === status)) {
       lines.push(`${t.status.padEnd(7)} ${t.id}  ${t.title}${t.outcome ? `  → ${t.outcome}` : ""}  (cards ${t.cards.length})`);

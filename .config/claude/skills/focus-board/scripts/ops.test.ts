@@ -121,6 +121,40 @@ describe("control characters", () => {
   });
 });
 
+describe("overview", () => {
+  test("replaces the whole overview each time and doesn't count as a card", () => {
+    let board = ok([
+      { op: "overview", text: "Focus panel の設計を話している", visual: { type: "flow", nodes: ["A", "B"], edges: ["→"] } },
+      { op: "card", thread: "a", role: "fact", title: "1" },
+      { op: "card", thread: "a", role: "fact", title: "2" },
+    ], base());
+    expect(board.overview).toEqual({ text: "Focus panel の設計を話している", visual: { type: "flow", nodes: ["A", "B"], edges: ["→"] } });
+    board = ok([{ op: "overview", text: "次の話題" }], board);
+    expect(board.overview).toEqual({ text: "次の話題", visual: null });
+    expect(summary(board, false).split("\n").slice(0, 2)).toEqual(["主題  resolved 0/2", "overview: 次の話題"]);
+  });
+
+  test("shows the visual's type in the summary", () => {
+    const board = ok([{ op: "overview", text: "x", visual: { type: "list", items: ["a", "b"] } }], base());
+    expect(summary(board, true).split("\n")[1]).toBe("overview: x  [list]");
+  });
+
+  test("checks the text and the visual like a card's", () => {
+    expect(run([{ op: "overview", text: "あ".repeat(101) }], base()).errors).toEqual(["ops[0] overview.text: 幅 202 が上限 200 を超えています (全角 100 文字まで)"]);
+    expect(run([{ op: "overview", text: "a\nb" }], base()).errors).toEqual(["ops[0] overview.text: 改行を含められません"]);
+    expect(run([{ op: "overview", text: "a\x1b" }], base()).errors).toEqual(["ops[0] overview.text: 制御文字 U+001B を含められません"]);
+    expect(run([{ op: "overview" }], base()).errors).toEqual(["ops[0] overview.text: 必須の項目です"]);
+    expect(run([{ op: "overview", text: "x", visual: { type: "list", items: ["a"] } }], base()).errors).toEqual(["ops[0] overview.visual.items: 個数 1 が下限 2 を下回っています"]);
+  });
+
+  test("reset clears it, and a board written before overviews existed still loads", () => {
+    const board = ok([{ op: "overview", text: "x" }, { op: "reset" }], base());
+    expect(board.overview).toBeNull();
+    const old = { version: 1, title: "t", rev: 1, next_card: 1, threads: [] as unknown[] };
+    expect(fromJSON(old).overview).toBeNull();
+  });
+});
+
 describe("cards", () => {
   test("numbers cards from next_card", () => {
     const board = ok([

@@ -16,7 +16,8 @@ export type Visual = FlowVisual | CompareVisual | ChangeVisual | ListVisual | Te
 
 export interface Card { id: number | null; role: Role; title: string; note: string | null; visual: Visual | null }
 export interface Thread { id: string; title: string; status: Status; outcome: string | null; options: string[]; cards: Card[] }
-export interface Board { title: string; rev: number; threads: Thread[] }
+export interface Overview { text: string; visual: Visual | null }
+export interface Board { title: string; rev: number; overview: Overview | null; threads: Thread[] }
 
 // NOTE: the same rule as the thread id check in the focus-board skill's ops.ts.
 export const THREAD_ID = /^[a-z0-9][a-z0-9-]{0,23}$/;
@@ -108,7 +109,10 @@ export function normalizeBoard(value: unknown): Board | null {
     const options = status === "waiting" ? texts(raw.options).filter(o => !CONTROL.test(o)) : [];
     return [{ id, title, status, outcome: text(raw.outcome), options, cards: objects(raw.cards).map(normalizeCard).filter(Boolean) }];
   });
-  return { title: text(value.title) ?? "", rev: Number.isFinite(value.rev) ? value.rev as number : 0, threads };
+  const overview = isObject(value.overview) && text(value.overview.text)
+    ? { text: value.overview.text as string, visual: normalizeVisual(value.overview.visual) }
+    : null;
+  return { title: text(value.title) ?? "", rev: Number.isFinite(value.rev) ? value.rev as number : 0, overview, threads };
 }
 
 export function parseBoard(source: string): Board | null {
