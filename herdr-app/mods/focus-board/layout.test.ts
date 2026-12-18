@@ -1,15 +1,22 @@
 import { describe, expect, test } from "bun:test";
-import { BODY_MIN, HANDLE_WIDTH, SIDEBAR_MIN, SIDE_BY_SIDE, draggedWidth, layoutFor, savedWidth, sidebarWidth } from "./layout.js";
+import { BODY_MIN, HANDLE_WIDTH, SIDEBAR_MIN, SIDE_BY_SIDE, SLOT_SIDE, SLOT_STACKED, draggedWidth, layoutFor, savedWidth, sidebarWidth } from "./layout.js";
 
 describe("layoutFor", () => {
   test("stacks everything below the side-by-side width", () => {
-    expect(layoutFor(368)).toEqual({ kind: "stacked" });
-    expect(layoutFor(SIDE_BY_SIDE - 1, 300)).toEqual({ kind: "stacked" });
+    expect(layoutFor(368)).toEqual({ kind: "stacked", slot: SLOT_STACKED });
+    expect(layoutFor(SIDE_BY_SIDE - 1, 300)).toEqual({ kind: "stacked", slot: SLOT_STACKED });
   });
 
   test("gives the body what the sidebar and the grip leave", () => {
-    expect(layoutFor(1000)).toEqual({ kind: "side", sidebar: 280, body: 1000 - 280 - HANDLE_WIDTH });
-    expect(layoutFor(1000, 400)).toEqual({ kind: "side", sidebar: 400, body: 1000 - 400 - HANDLE_WIDTH });
+    expect(layoutFor(1000)).toEqual({ kind: "side", sidebar: 280, body: 1000 - 280 - HANDLE_WIDTH, slot: SLOT_SIDE });
+    expect(layoutFor(1000, 400)).toEqual({ kind: "side", sidebar: 400, body: 1000 - 400 - HANDLE_WIDTH, slot: SLOT_SIDE });
+  });
+});
+
+describe("slot", () => {
+  test("is shorter side by side, where the options fit on fewer rows", () => {
+    expect(SLOT_SIDE).toBe(140);
+    expect(SLOT_STACKED).toBe(176);
   });
 });
 

@@ -15,7 +15,7 @@ import { SAMPLE, SAMPLE_SHOWN, SAMPLE_ANSWERED, SAMPLE_CONFIRM } from "./sample.
 import { livePending, pressOption } from "./choice.js";
 import type { PendingChoice } from "./choice.js";
 import { answeredThread, combineAnswer, replyBody, replyText, sendError } from "./reply.js";
-import { HANDLE_WIDTH, draggedWidth, layoutFor, savedWidth, sidebarWidth } from "./layout.js";
+import { HANDLE_WIDTH, SLOT_STACKED, draggedWidth, layoutFor, savedWidth, sidebarWidth } from "./layout.js";
 import type { ReplyTarget, SentReply } from "./reply.js";
 import { chip, visual } from "./visuals.js";
 import type { Figure } from "./visuals.js";
@@ -26,10 +26,10 @@ import type { Colors } from "./visuals.js";
 const DEFAULT_WIDTH = 368;
 const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const KEPT_BOARDS = 40;
-// The shown topic's slot keeps this height whatever it holds, so what lies below never moves.
-const TOPIC_SLOT = 176;
 // How much of a question's status color its card takes on, over the raised surface.
 const BANNER_TINT = 0.16;
+// The answer row and the confirm row that takes its place share this height.
+const ANSWER_ROW = 32;
 // image() reads files under the app's home, so figures are written there.
 const FIGURES = "data/focus-board";
 const KEPT_FIGURES = 60;
@@ -439,18 +439,7 @@ export default class Focus extends View {
             .on_click((_e, cx) => thread.multiple ? this.toggleOption(option, cx) : this.pressOption(thread, option, cx))
             .child(label);
         }))))
-      .when(this.pending?.thread === thread.id && this.canReply(), el => el.child(h_flex().gap(8).pt(2).items_center()
-        .child(div().id(`confirm-send-${thread.id}`).h(28).px(12).flex().items_center().min_w(0).rounded(7).bg(t.solid).text_color(t.solid_foreground)
-          .text_size(12.5).font_medium().truncate()
-          .when(this.sending, b => b.opacity(0.5))
-          .when(!this.sending, b => b.cursor_pointer().hover(s => s.opacity(0.88)))
-          .on_click((_e, cx) => this.confirmPending(cx))
-          .child(this.sending ? "Sending…" : `Send「${this.pending.option}」`))
-        .child(div().id(`confirm-cancel-${thread.id}`).h(28).px(6).flex().flex_none().items_center().rounded(7).text_size(12.5).text_color(t.muted)
-          .cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
-          .on_click((_e, cx) => { this.pending = null; cx.notify(); })
-          .child("Cancel"))))
-      .when(thread.status === "waiting" && this.canReply() && answerable, el => el.child(this.answer(thread, t)));
+      .when(thread.status === "waiting" && this.canReply() && (answerable || this.picksToConfirm(thread)), el => el.child(this.answer(thread, t, answerable)));
   }
 
   // Shown where each reply was sent from: at the bottom composer and under a waiting question's answer.
@@ -460,23 +449,49 @@ export default class Focus extends View {
     return this.sent && this.sent.thread !== this.answered ? div().text_size(11.5).text_color(t.dim).child("Sent · waiting for Claude") : null;
   }
 
-  answer(thread: Thread, t: Colors) {
+  picksToConfirm(thread: Thread) {
+    return !thread.multiple && this.pending?.thread === thread.id;
+  }
+
+  // While an option waits to be confirmed, its Send and Cancel take the answer row's place at the same
+  // height, so the card doesn't grow. The typed answer stays in its state and is back after Cancel.
+  // live: false leaves out the answer field, whose input state can be shown only once.
+  answer(thread: Thread, t: Colors, live: boolean) {
+    const status = this.sendStatus("focus-answer", t);
+    const row = this.picksToConfirm(thread) ? this.confirmRow(thread, t) : live ? this.answerRow(thread, t) : null;
+    return v_flex().gap(4).pt(4)
+      .when(Boolean(row), el => el.child(row))
+      .when(Boolean(status), el => el.child(status));
+  }
+
+  confirmRow(thread: Thread, t: Colors) {
+    return h_flex().h(ANSWER_ROW).gap(8).items_center()
+      .child(div().id(`confirm-send-${thread.id}`).h(ANSWER_ROW).px(12).flex().items_center().min_w(0).rounded(8).bg(t.solid).text_color(t.solid_foreground)
+        .text_size(12.5).font_medium().truncate()
+        .when(this.sending, b => b.opacity(0.5))
+        .when(!this.sending, b => b.cursor_pointer().hover(s => s.opacity(0.88)))
+        .on_click((_e, cx) => this.confirmPending(cx))
+        .child(this.sending ? "Sending…" : `Send「${this.pending.option}」`))
+      .child(div().id(`confirm-cancel-${thread.id}`).h(ANSWER_ROW).px(8).flex().flex_none().items_center().rounded(8).text_size(12.5).text_color(t.muted)
+        .cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
+        .on_click((_e, cx) => { this.pending = null; cx.notify(); })
+        .child("Cancel"));
+  }
+
+  answerRow(thread: Thread, t: Colors) {
     const picked = thread.multiple && thread.options.some(o => this.chosen.has(o));
     const ready = (this.answerDraft.trim() !== "" || picked) && !this.sending;
-    const status = this.sendStatus("focus-answer", t);
     const state = this.answerInput(thread);
-    return v_flex().gap(4).pt(4)
-      .child(h_flex().gap(6).items_center()
-        .child(h_flex().id("focus-answer-input").flex_1().min_w(0).h(32).px(10).items_center().rounded(8).border_1()
+    return h_flex().h(ANSWER_ROW).gap(6).items_center()
+        .child(h_flex().id("focus-answer-input").flex_1().min_w(0).h(ANSWER_ROW).px(10).items_center().rounded(8).border_1()
           .border_color(this.answerFocused ? t.accent : t.input).bg(t.background).cursor_text()
           .on_click(() => state.focus())
           .child(Input.new(state).flex_1().min_w(0).h_full().text_size(12.5).text_color(t.foreground)))
-        .child(h_flex().id("focus-answer-send").h(32).px(12).flex_none().items_center().rounded(8)
+        .child(h_flex().id("focus-answer-send").h(ANSWER_ROW).px(12).flex_none().items_center().rounded(8)
           .bg(ready ? t.solid : t.raised).text_color(ready ? t.solid_foreground : t.dim).text_size(12.5).font_medium()
           .when(ready, el => el.cursor_pointer().hover(s => s.opacity(0.88)))
           .on_click((_e, cx) => this.submitAnswer(cx))
-          .child(this.sending ? "Sending…" : "Send")))
-      .when(Boolean(status), el => el.child(status));
+          .child(this.sending ? "Sending…" : "Send"));
   }
 
   composer(thread: Thread, t: Colors) {
@@ -543,10 +558,10 @@ export default class Focus extends View {
   // The shown topic in a box of fixed height: its question card, or a plain card with the topic and
   // its latest card. The box's frame is placed absolutely inside a sized container, so content that
   // doesn't fit scrolls inside the frame instead of making it taller.
-  topicSlot(thread: Thread, t: Colors, live: boolean) {
+  topicSlot(thread: Thread, t: Colors, live: boolean, height: number) {
     const frame = this.banner(thread, t, live) ?? this.plainTopic(thread, t);
     return div().flex_none().px(14).pt(12)
-      .child(div().relative().h(TOPIC_SLOT).child(frame.id(`topic-slot-${thread.id}`).absolute().inset_0().overflow_y_scrollbar()));
+      .child(div().relative().h(height).child(frame.id(`topic-slot-${thread.id}`).absolute().inset_0().overflow_y_scrollbar()));
   }
 
   plainTopic(thread: Thread, t: Colors) {
@@ -574,7 +589,7 @@ export default class Focus extends View {
     const content = Boolean(shown) || Boolean(board.overview);
     // The question stays above the scrolling area, and the reply field below it.
     const column = v_flex().flex_1().min_w(0).min_h(0)
-      .when(Boolean(shown), el => el.child(this.topicSlot(shown, t, live)))
+      .when(Boolean(shown), el => el.child(this.topicSlot(shown, t, live, layout.slot)))
       .when(content, el => el.child(this.cardsArea(board, shown, t, body, figure, { overview: true, banner: Boolean(shown), live })))
       .when(Boolean(composer), el => el.child(composer));
     if (layout.kind === "side") {
@@ -705,7 +720,7 @@ export default class Focus extends View {
         .when(checking(), el => el
           .child(div().id("check-side").child(this.arrangement(board, shown, t, 1000, figure, false)))
           // The shown topic has a question card, so a topic without one is added for the plain slot.
-          .children(board.threads.filter(th => th.status === "active" && !th.outcome).slice(0, 1).map(th => this.topicSlot(th, t, false)))
+          .children(board.threads.filter(th => th.status === "active" && !th.outcome).slice(0, 1).map(th => this.topicSlot(th, t, false, SLOT_STACKED)))
           .children(board.threads.filter(th => th.status === "waiting" && th.id !== shown?.id).map(th => this.banner(th, t, false)))))
       .when(!board && !this.shown, el => el.child(v_flex().p(14).gap(4).text_size(12.5)
         .child(div().text_color(t.muted).child("The questions this conversation is working through show here, one card at a time."))
