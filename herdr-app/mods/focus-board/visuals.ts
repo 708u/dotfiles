@@ -53,5 +53,15 @@ export function visual(v: Visual, { t, width, font, key }: Look) {
       return v_flex().id(`code-${key}`).p(8).rounded(6).border_1().border_color(t.border).bg(t.raised)
         .overflow_x_scrollbar().font_family(font).text_size(12)
         .children(v.text.split("\n").map(line => div().whitespace_nowrap().child(line || " ")));
+    case "table": {
+      const row = (cells: string[], head: boolean, i: number) => h_flex().items_start().gap(8).px(8).py(5)
+        .when(i > 0, el => el.border_t(1).border_color(t.border))
+        .when(head, el => el.text_size(11.5).font_semibold().text_color(t.muted))
+        .when(!head, el => el.text_size(12.5))
+        .children(cells.map((cell, j) => div().flex_1().min_w(0).when(!head && j === 0, el => el.font_semibold()).child(cell || " ")));
+      return v_flex().rounded(6).border_1().border_color(t.border).overflow_hidden()
+        .child(row(v.columns, true, 0))
+        .children(v.rows.map((cells, i) => row(cells, false, i + 1)));
+    }
   }
 }

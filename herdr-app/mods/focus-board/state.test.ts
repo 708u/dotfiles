@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { current, normalizeBoard, parseBoard, progress, resolved, unresolved } from "./state.js";
+import { current, normalizeBoard, normalizeVisual, parseBoard, progress, resolved, unresolved } from "./state.js";
 import { SAMPLE } from "./sample.js";
 // NOTE: the CLI in the focus-board skill writes the boards this mod reads.
 import { applyOps, emptyBoard } from "../../../.config/claude/skills/focus-board/scripts/ops.js";
@@ -43,16 +43,35 @@ describe("normalizeBoard", () => {
 });
 
 describe("overview", () => {
-  test("reads the text and normalizes the visual", () => {
-    const board = normalizeBoard({ overview: { text: "今の話題", visual: { type: "list", items: ["a", 3, "b"] } } });
-    expect(board.overview).toEqual({ text: "今の話題", visual: { type: "list", items: ["a", "b"], ordered: false } });
-    expect(normalizeBoard({ overview: { text: "x", visual: { type: "chart" } } }).overview).toEqual({ text: "x", visual: null });
+  test("reads the text and normalizes each visual", () => {
+    const board = normalizeBoard({ overview: { text: "今の話題", visuals: [{ type: "list", items: ["a", 3, "b"] }, { type: "chart" }] } });
+    expect(board.overview).toEqual({ text: "今の話題", visuals: [{ type: "list", items: ["a", "b"], ordered: false }] });
+  });
+
+  test("reads an older board's single visual as a list of one", () => {
+    expect(normalizeBoard({ overview: { text: "x", visual: { type: "change", before: "前", after: "後" } } }).overview)
+      .toEqual({ text: "x", visuals: [{ type: "change", before: "前", after: "後" }] });
+    expect(normalizeBoard({ overview: { text: "x", visual: null } }).overview).toEqual({ text: "x", visuals: [] });
   });
 
   test("is null without a text", () => {
-    for (const overview of [undefined, null, "x", { text: 3 }, { text: "" }, { visual: { type: "list", items: ["a"] } }]) {
+    for (const overview of [undefined, null, "x", { text: 3 }, { text: "" }, { visuals: [{ type: "list", items: ["a"] }] }]) {
       expect(normalizeBoard({ overview }).overview).toBeNull();
     }
+  });
+});
+
+describe("table", () => {
+  test("keeps rows with one cell per column", () => {
+    expect(normalizeVisual({ type: "table", columns: ["a", "b"], rows: [["1", "2"], ["1"], "x", ["3", 4]] }))
+      .toEqual({ type: "table", columns: ["a", "b"], rows: [["1", "2"], ["3", ""]] });
+  });
+
+  test("is null without columns or without a row that fits", () => {
+    expect(normalizeVisual({ type: "table", columns: ["a", "b"], rows: [["1"]] })).toBeNull();
+    expect(normalizeVisual({ type: "table", columns: [], rows: [] })).toBeNull();
+    expect(normalizeVisual({ type: "table", columns: "a", rows: [["1"]] })).toBeNull();
+    expect(normalizeVisual({ type: "table", columns: ["a"], rows: "x" })).toBeNull();
   });
 });
 
@@ -106,7 +125,7 @@ describe("boards the CLI writes", () => {
   test("survive normalization unchanged", () => {
     const { board, errors } = applyOps(emptyBoard(), [
       { op: "board", title: "会話の主題" },
-      { op: "overview", text: "届け方を話している", visual: { type: "change", before: "前", after: "後" } },
+      { op: "overview", text: "届け方を話している", visuals: [{ type: "change", before: "前", after: "後" }, { type: "table", columns: ["a", "b"], rows: [["1", ""]] }] },
       { op: "thread", id: "transport", title: "データをどう届けるか" },
       { op: "thread", id: "ask", title: "置き場所" },
       { op: "focus", id: "transport" },
@@ -117,7 +136,7 @@ describe("boards the CLI writes", () => {
     expect(errors).toEqual([]);
     const read = normalizeBoard(JSON.parse(JSON.stringify(board)));
     expect(read.title).toBe("会話の主題");
-    expect(read.overview).toEqual({ text: "届け方を話している", visual: { type: "change", before: "前", after: "後" } });
+    expect(read.overview).toEqual({ text: "届け方を話している", visuals: [{ type: "change", before: "前", after: "後" }, { type: "table", columns: ["a", "b"], rows: [["1", ""]] }] });
     expect(read.threads.map(t => [t.id, t.status, t.outcome, t.options, t.cards.length])).toEqual([["transport", "active", null, [], 2], ["ask", "waiting", "panel でよいか", ["よい", "別の場所"], 0]]);
     expect(read.threads[0].cards[0].visual).toEqual({ type: "flow", nodes: ["A", "B"], edges: ["書く"], highlight: null });
     expect(read.threads[0].cards[1]).toEqual({ id: 2, role: "decision", title: "label で知らせる", note: "補足", visual: { type: "code", lang: "sh", text: "hc label t1 a=b" } });
@@ -126,7 +145,7 @@ describe("boards the CLI writes", () => {
   test("the sample has every visual and every status", () => {
     const board = normalizeBoard(JSON.parse(JSON.stringify(SAMPLE)));
     expect(board).toEqual(SAMPLE);
-    expect(new Set(board.threads.flatMap(t => t.cards.map(c => c.visual?.type).filter(Boolean)))).toEqual(new Set(["flow", "compare", "change", "list", "terms", "code"]));
+    expect(new Set(board.threads.flatMap(t => t.cards.map(c => c.visual?.type).filter(Boolean)))).toEqual(new Set(["flow", "compare", "change", "list", "terms", "code", "table"]));
     expect(new Set(board.threads.map(t => t.status))).toEqual(new Set(["open", "active", "waiting", "done", "dropped"]));
   });
 });

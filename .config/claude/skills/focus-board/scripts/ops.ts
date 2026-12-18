@@ -11,11 +11,12 @@ export type Visual =
   | { type: "change"; before: string; after: string }
   | { type: "list"; items: string[]; ordered: boolean }
   | { type: "terms"; items: { term: string; meaning: string }[] }
-  | { type: "code"; lang: string; text: string };
+  | { type: "code"; lang: string; text: string }
+  | { type: "table"; columns: string[]; rows: string[][] };
 
 export interface Card { id: number; role: Role; title: string; note: string | null; visual: Visual | null }
 export interface Thread { id: string; title: string; status: Status; outcome: string | null; options: string[]; cards: Card[] }
-export interface Overview { text: string; visual: Visual | null }
+export interface Overview { text: string; visuals: Visual[] }
 export interface Board { version: 1; title: string; rev: number; next_card: number; overview: Overview | null; threads: Thread[] }
 
 export const LIMITS = {
@@ -40,6 +41,8 @@ export const LIMITS = {
     "terms.term": 24,
     "terms.meaning": 72,
     "code.line": 56,
+    "table.column": 20,
+    "table.cell": 40,
   },
   count: {
     "wait.options": [2, 4],
@@ -49,6 +52,9 @@ export const LIMITS = {
     "list.items": [2, 4],
     "terms.items": [1, 3],
     "code.lines": [1, 6],
+    "table.columns": [2, 4],
+    "table.rows": [1, 6],
+    "overview.visuals": [0, 3],
   },
   cardsPerApply: 2,
   unresolvedThreads: 7,
@@ -66,7 +72,7 @@ const CONTROL = /[\x00-\x1f\x7f-\x9f]/;
 
 const FIELDS: Record<string, string[]> = {
   board: ["title"],
-  overview: ["text", "visual"],
+  overview: ["text", "visuals"],
   thread: ["id", "title"],
   focus: ["id"],
   card: ["thread", "role", "title", "note", "visual"],
@@ -84,6 +90,7 @@ const VISUAL_FIELDS: Record<string, string[]> = {
   list: ["type", "items", "ordered"],
   terms: ["type", "items"],
   code: ["type", "lang", "text"],
+  table: ["type", "columns", "rows"],
 };
 
 // Hangul, CJK, kana, fullwidth forms and the common emoji blocks; enough to make Japanese count 2.
@@ -130,8 +137,10 @@ export function fromJSON(value: unknown): Board | null {
     }];
   });
   const highest = Math.max(0, ...threads.flatMap(t => t.cards.map(c => c.id)));
-  const overview = isObject(value.overview) && typeof value.overview.text === "string"
-    ? { text: value.overview.text, visual: isObject(value.overview.visual) ? value.overview.visual as unknown as Visual : null }
+  // Boards written before overviews had several visuals keep their one visual.
+  const o = value.overview;
+  const overview = isObject(o) && typeof o.text === "string"
+    ? { text: o.text, visuals: (Array.isArray(o.visuals) ? o.visuals.filter(isObject) : isObject(o.visual) ? [o.visual] : []) as unknown as Visual[] }
     : null;
   return {
     version: 1,
@@ -282,6 +291,20 @@ function visual(check: Check, value: unknown, at = "card.visual"): Visual | null
       lines.forEach((line, i) => { if (check.plain(`${at}.text の ${i + 1} 行目`, line)) check.fits(`${at}.text の ${i + 1} 行目`, line, "code.line"); });
       return { type, lang: typeof value.lang === "string" ? value.lang : "", text: lines.join("\n") };
     }
+    case "table": {
+      const columns = check.list(`${at}.columns`, value.columns, "table.columns").map((c, i) => check.text(`${at}.columns[${i}]`, c, "table.column"));
+      const rows = check.list(`${at}.rows`, value.rows, "table.rows").map((row, i) => {
+        const where = `${at}.rows[${i}]`;
+        if (!Array.isArray(row)) { check.fail(where, "配列で指定してください"); return []; }
+        if (row.length !== columns.length) check.fail(where, `セル数 ${row.length} が columns の数 ${columns.length} と一致しません`);
+        return row.map((cell, j) => {
+          // A blank cell is allowed; it still may not hide a control character.
+          if (typeof cell === "string" && !cell.trim()) return check.plain(`${where}[${j}]`, cell) ? "" : null;
+          return check.text(`${where}[${j}]`, cell, "table.cell");
+        });
+      });
+      return { type, columns, rows };
+    }
   }
   return null;
 }
@@ -319,7 +342,7 @@ export function applyOps(input: Board, ops: unknown): { board: Board; errors: st
       errors.push(...check.errors);
       return;
     }
-    check.fields(name, op, FIELDS[name], ["op"]);
+    check.fields(name, op, FIELDS[name], name === "overview" ? ["op", "visual"] : ["op"]);
     const find = (field: string, id: unknown) => {
       if (typeof id !== "string") { check.fail(`${name}.${field}`, "thread の id を文字列で指定してください"); return null; }
       const thread = board.threads.find(t => t.id === id);
@@ -396,8 +419,13 @@ export function applyOps(input: Board, ops: unknown): { board: Board; errors: st
       }
       case "overview": {
         const text = check.text("overview.text", op.text, "overview.text");
-        const shape = visual(check, op.visual, "overview.visual");
-        apply(() => { board.overview = { text, visual: shape }; });
+        if ("visual" in op) check.fail("overview.visual", `"visual" は使えません。配列の "visuals" で指定してください`);
+        const given = op.visuals === undefined || op.visuals === null ? [] : check.list("overview.visuals", op.visuals, "overview.visuals");
+        const shapes = given.map((v, i) => {
+          if (v === undefined || v === null) { check.fail(`overview.visuals[${i}]`, "オブジェクトで指定してください"); return null; }
+          return visual(check, v, `overview.visuals[${i}]`);
+        });
+        apply(() => { board.overview = { text, visuals: shapes }; });
         break;
       }
       case "reset":
@@ -421,7 +449,8 @@ export function summary(board: Board, withCards: boolean): string {
   const done = board.threads.filter(t => t.status === "done").length;
   const total = board.threads.filter(t => t.status !== "dropped").length;
   const lines = [`${board.title || "(no title)"}  resolved ${done}/${total}`];
-  if (board.overview) lines.push(`overview: ${board.overview.text}${board.overview.visual ? `  [${board.overview.visual.type}]` : ""}`);
+  const shapes = board.overview?.visuals.map(v => v.type) ?? [];
+  if (board.overview) lines.push(`overview: ${board.overview.text}${shapes.length ? `  [${shapes.join(", ")}]` : ""}`);
   for (const status of ORDER) {
     for (const t of board.threads.filter(t => t.status === status)) {
       lines.push(`${t.status.padEnd(7)} ${t.id}  ${t.title}${t.outcome ? `  → ${t.outcome}` : ""}  (cards ${t.cards.length})`);

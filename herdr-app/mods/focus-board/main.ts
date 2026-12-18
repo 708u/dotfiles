@@ -5,7 +5,7 @@ import type { Props } from "gpui-shell";
 import { v_flex, h_flex, ScrollHandle, InputState, Input } from "gpui-base";
 import { spaces, panes, terminals, focused, readTextFile, hc, theme, settings, window, props, checking } from "herdr";
 import { parseBoard, unresolved, resolved, current, progress } from "./state.js";
-import type { Board, Card, Role, Status, Thread } from "./state.js";
+import type { Board, Card, Overview, Role, Status, Thread } from "./state.js";
 import { sync, syncAll, next, unread, cleanReveals } from "./reveal.js";
 import type { Reveals } from "./reveal.js";
 import { pickSource, sourceKey, boardKey } from "./source.js";
@@ -51,7 +51,6 @@ export default class Focus extends View {
   declare picked: string | null;
   declare lastShown: { thread: string; revealed: number } | null;
   declare resolvedOpen: boolean;
-  declare overviewOpen: boolean;
   declare width: number | null;
   declare scroll: ScrollHandle;
   declare source: Source | null;
@@ -72,7 +71,6 @@ export default class Focus extends View {
     this.reading = false; this.error = null; this.reveals = {}; this.picked = null; this.lastShown = null; this.width = null;
     this.scroll = ScrollHandle.new();
     this.resolvedOpen = localStorage.getItem("resolved.open") === "true";
-    this.overviewOpen = localStorage.getItem("overview.open") !== "false";
     this.source = null; this.inputFocused = false; this.draft = ""; this.replyTo = null;
     this.sending = false; this.sent = null; this.sendFailure = null;
     this.input = InputState.new({ placeholder: "Reply about this question…" });
@@ -350,41 +348,35 @@ export default class Focus extends View {
           .child(this.sending ? "Sending…" : "Send")));
   }
 
-  cards(thread: Thread, t: Colors, width: number) {
-    const count = thread.cards.length;
-    const reveal = this.reveals[thread.id] ?? sync(undefined, count);
-    const open = Math.min(reveal.revealed, count), left = count - open;
-    const banner = this.banner(thread, t);
-    const first = banner ? 1 : 0;
+  // The same overview leads the body whichever question is shown.
+  overview(o: Overview, t: Colors, width: number) {
+    const font = settings().font_family as string;
+    return v_flex().gap(10).pb(12).flex_none().border_b_1().border_color(t.border)
+      .child(div().text_size(10.5).font_semibold().text_color(t.dim).child("Overview"))
+      .child(div().text_size(14).text_color(t.foreground).child(o.text))
+      .children(o.visuals.map((v, i) => visual(v, { t, width, font, key: `overview:${i}` })));
+  }
+
+  body(board: Board, thread: Thread | null, t: Colors, width: number) {
+    const count = thread?.cards.length ?? 0;
+    const reveal = thread ? this.reveals[thread.id] ?? sync(undefined, count) : null;
+    const open = Math.min(reveal?.revealed ?? 0, count), left = count - open;
+    const banner = thread ? this.banner(thread, t) : null;
+    // scroll_to_item counts direct children, and the overview and banner come before the cards.
+    const first = (board.overview ? 1 : 0) + (banner ? 1 : 0);
     const last = this.lastShown;
-    if (last?.thread === thread.id && open > last.revealed && open > 0) this.scroll.scroll_to_item(first + open - 1);
-    this.lastShown = { thread: thread.id, revealed: open };
+    if (thread && last?.thread === thread.id && open > last.revealed && open > 0) this.scroll.scroll_to_item(first + open - 1);
+    this.lastShown = thread ? { thread: thread.id, revealed: open } : null;
     return v_flex().id("focus-cards").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).px(14).py(12).gap(10)
+      .when(Boolean(board.overview), el => el.child(this.overview(board.overview, t, width)))
       .when(Boolean(banner), el => el.child(banner))
-      .children(thread.cards.slice(0, open).map((c, i) => this.card(c, i, i === open - 1, thread, t, width)))
-      .when(count === 0, el => el.child(div().text_size(12.5).text_color(t.dim).child("No cards yet")))
+      .children(thread ? thread.cards.slice(0, open).map((c, i) => this.card(c, i, i === open - 1, thread, t, width)) : [])
+      .when(Boolean(thread) && count === 0 && !banner && !board.overview, el => el.child(div().text_size(12.5).text_color(t.dim).child("No cards yet")))
       .when(left > 0, el => el.child(h_flex().id("focus-next").h(30).flex_none().px(12).items_center().justify_center().rounded(7)
         .border_1().border_color(t.border).text_size(12.5).text_color(t.muted).cursor_pointer()
         .hover(s => s.bg(t.hover).text_color(t.foreground))
         .on_click((_e, cx) => this.reveal(thread, cx))
         .child(`Next (${left} more)`)));
-  }
-
-  overview(board: Board, t: Colors, width: number) {
-    const o = board.overview;
-    return v_flex().px(6).pt(4).pb(8).gap(4).flex_none().border_b_1().border_color(t.border)
-      .child(h_flex().id("overview-toggle").h(24).px(8).gap(7).flex_none().items_center().rounded(7).cursor_pointer().hover(s => s.bg(t.hover))
-        .on_click((_e, cx) => {
-          this.overviewOpen = !this.overviewOpen;
-          if (!checking()) localStorage.setItem("overview.open", String(this.overviewOpen));
-          cx.notify();
-        })
-        .child(div().text_size(10.5).font_semibold().text_color(t.dim).child("Overview"))
-        .child(div().flex_1())
-        .child(svg(`mods/workspace-chrome/chevron-${this.overviewOpen ? "down" : "right"}.svg`).size(13).text_color(t.dim)))
-      .when(this.overviewOpen, el => el.child(v_flex().px(8).gap(8)
-        .child(div().text_size(13).text_color(t.foreground).child(o.text))
-        .when(Boolean(o.visual), el => el.child(visual(o.visual, { t, width, font: settings().font_family as string, key: "overview" })))));
   }
 
   header(board: Board, following: boolean, t: Colors) {
@@ -447,10 +439,9 @@ export default class Focus extends View {
       .when(Boolean(this.error), el => el.child(div().id("focus-error").flex_none().px(14).py(4).truncate().text_size(11.5).text_color(t.ansi1)
         .tooltip(this.error).child(this.error)))
       .when(Boolean(board), el => el
-        .when(Boolean(board.overview), el => el.child(this.overview(board, t, width)))
         .child(this.header(board, !this.picked || this.picked === auto?.id, t))
         .when(board.threads.length > 0, el => el.child(this.threads(board, shown, t)))
-        .when(Boolean(shown), el => el.child(this.cards(shown, t, width)))
+        .when(Boolean(shown) || Boolean(board.overview), el => el.child(this.body(board, shown, t, width)))
         .when(Boolean(shown) && this.canReply(), el => el.child(this.composer(shown, t))))
       .when(!board && !this.shown, el => el.child(v_flex().p(14).gap(4).text_size(12.5)
         .child(div().text_color(t.muted).child("The questions this conversation is working through show here, one card at a time."))

@@ -10,7 +10,10 @@ export const SAMPLE: Board = {
   rev: 1,
   overview: {
     text: "Claude Code の会話を問いごとに分け、herdr-app の panel に 1 枚ずつ表示する仕組みを設計している",
-    visual: { type: "flow", nodes: ["会話", "board", "Focus panel"], edges: ["分ける", "表示する"], highlight: 2 },
+    visuals: [
+      { type: "flow", nodes: ["会話", "board", "Focus panel"], edges: ["分ける", "表示する"], highlight: 2 },
+      { type: "table", columns: ["部分", "役割"], rows: [["CLI", "board を検証して書き込む"], ["mod", "board を読み込んで描画する"], ["hook", "圧縮のあとに board を渡す"]] },
+    ],
   },
   threads: [
     {
@@ -34,6 +37,7 @@ export const SAMPLE: Board = {
         { id: 4, role: "question", title: "どの terminal の board を表示するか", note: "表示中の space に複数あるとき", visual: { type: "list", items: ["focus 中の terminal", "active な tab の terminal", "rev が最大の terminal"], ordered: true } },
         { id: 5, role: "risk", title: "用語が通じない", note: null, visual: { type: "terms", items: [{ term: "mod", meaning: "herdr-app の画面を構成する TypeScript のプログラム" }, { term: "label", meaning: "hc の terminal に付ける key=value" }] } },
         { id: 6, role: "fact", title: "CLI で board を更新する", note: null, visual: { type: "code", lang: "sh", text: "echo '[{\"op\":\"focus\",\"id\":\"transport\"}]' \\\n  | bun board.ts apply" } },
+        { id: 9, role: "decision", title: "visual の種類と上限", note: null, visual: { type: "table", columns: ["種類", "上限"], rows: [["flow", "node 5 個"], ["table", "4 列 6 行"], ["code", "6 行"]] } },
         { id: 7, role: "idea", title: "残りのカードは Next で開く", note: null, visual: null },
       ],
     },

@@ -12,11 +12,12 @@ export interface ListVisual { type: "list"; items: string[]; ordered: boolean }
 export interface Term { term: string; meaning: string }
 export interface TermsVisual { type: "terms"; items: Term[] }
 export interface CodeVisual { type: "code"; lang: string; text: string }
-export type Visual = FlowVisual | CompareVisual | ChangeVisual | ListVisual | TermsVisual | CodeVisual;
+export interface TableVisual { type: "table"; columns: string[]; rows: string[][] }
+export type Visual = FlowVisual | CompareVisual | ChangeVisual | ListVisual | TermsVisual | CodeVisual | TableVisual;
 
 export interface Card { id: number | null; role: Role; title: string; note: string | null; visual: Visual | null }
 export interface Thread { id: string; title: string; status: Status; outcome: string | null; options: string[]; cards: Card[] }
-export interface Overview { text: string; visual: Visual | null }
+export interface Overview { text: string; visuals: Visual[] }
 export interface Board { title: string; rev: number; overview: Overview | null; threads: Thread[] }
 
 // NOTE: the same rule as the thread id check in the focus-board skill's ops.ts.
@@ -72,6 +73,14 @@ export function normalizeVisual(value: unknown): Visual | null {
       const body = text(value.text);
       return body ? { type: "code", lang: typeof value.lang === "string" ? value.lang : "", text: body } : null;
     }
+    case "table": {
+      if (!Array.isArray(value.columns) || !value.columns.length || !Array.isArray(value.rows)) return null;
+      const cell = (c: unknown) => typeof c === "string" ? c : "";
+      const columns = value.columns.map(cell);
+      // A row with another number of cells would put values under the wrong heading.
+      const rows = value.rows.filter((r): r is unknown[] => Array.isArray(r) && r.length === columns.length).map(r => r.map(cell));
+      return rows.length ? { type: "table", columns, rows } : null;
+    }
     default:
       return null;
   }
@@ -109,8 +118,10 @@ export function normalizeBoard(value: unknown): Board | null {
     const options = status === "waiting" ? texts(raw.options).filter(o => !CONTROL.test(o)) : [];
     return [{ id, title, status, outcome: text(raw.outcome), options, cards: objects(raw.cards).map(normalizeCard).filter(Boolean) }];
   });
-  const overview = isObject(value.overview) && text(value.overview.text)
-    ? { text: value.overview.text as string, visual: normalizeVisual(value.overview.visual) }
+  // An older board has one visual instead of a list.
+  const o = value.overview;
+  const overview = isObject(o) && text(o.text)
+    ? { text: o.text as string, visuals: (Array.isArray(o.visuals) ? o.visuals : [o.visual]).map(normalizeVisual).filter(Boolean) }
     : null;
   return { title: text(value.title) ?? "", rev: Number.isFinite(value.rev) ? value.rev as number : 0, overview, threads };
 }

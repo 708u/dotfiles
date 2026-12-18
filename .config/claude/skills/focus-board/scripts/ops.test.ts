@@ -124,34 +124,83 @@ describe("control characters", () => {
 describe("overview", () => {
   test("replaces the whole overview each time and doesn't count as a card", () => {
     let board = ok([
-      { op: "overview", text: "Focus panel の設計を話している", visual: { type: "flow", nodes: ["A", "B"], edges: ["→"] } },
+      { op: "overview", text: "Focus panel の設計を話している", visuals: [{ type: "flow", nodes: ["A", "B"], edges: ["→"] }] },
       { op: "card", thread: "a", role: "fact", title: "1" },
       { op: "card", thread: "a", role: "fact", title: "2" },
     ], base());
-    expect(board.overview).toEqual({ text: "Focus panel の設計を話している", visual: { type: "flow", nodes: ["A", "B"], edges: ["→"] } });
+    expect(board.overview).toEqual({ text: "Focus panel の設計を話している", visuals: [{ type: "flow", nodes: ["A", "B"], edges: ["→"] }] });
     board = ok([{ op: "overview", text: "次の話題" }], board);
-    expect(board.overview).toEqual({ text: "次の話題", visual: null });
+    expect(board.overview).toEqual({ text: "次の話題", visuals: [] });
     expect(summary(board, false).split("\n").slice(0, 2)).toEqual(["主題  resolved 0/2", "overview: 次の話題"]);
   });
 
-  test("shows the visual's type in the summary", () => {
-    const board = ok([{ op: "overview", text: "x", visual: { type: "list", items: ["a", "b"] } }], base());
-    expect(summary(board, true).split("\n")[1]).toBe("overview: x  [list]");
+  test("takes up to three visuals and lists their types in the summary", () => {
+    const flow = { type: "flow", nodes: ["A", "B"], edges: [""] };
+    const table = { type: "table", columns: ["項目", "案"], rows: [["A", "x"]] };
+    const list = { type: "list", items: ["a", "b"] };
+    expect(ok([{ op: "overview", text: "x", visuals: [] }], base()).overview.visuals).toEqual([]);
+    const board = ok([{ op: "overview", text: "x", visuals: [flow, table, list] }], base());
+    expect(summary(board, true).split("\n")[1]).toBe("overview: x  [flow, table, list]");
+    expect(run([{ op: "overview", text: "x", visuals: [flow, table, list, list] }], base()).errors).toEqual(["ops[0] overview.visuals: 個数 4 が上限 3 を超えています"]);
   });
 
-  test("checks the text and the visual like a card's", () => {
+  test("refuses the single visual and points to visuals", () => {
+    expect(run([{ op: "overview", text: "x", visual: { type: "list", items: ["a", "b"] } }], base()).errors)
+      .toEqual(['ops[0] overview.visual: "visual" は使えません。配列の "visuals" で指定してください']);
+  });
+
+  test("checks the text and each visual like a card's", () => {
     expect(run([{ op: "overview", text: "あ".repeat(101) }], base()).errors).toEqual(["ops[0] overview.text: 幅 202 が上限 200 を超えています (全角 100 文字まで)"]);
     expect(run([{ op: "overview", text: "a\nb" }], base()).errors).toEqual(["ops[0] overview.text: 改行を含められません"]);
     expect(run([{ op: "overview", text: "a\x1b" }], base()).errors).toEqual(["ops[0] overview.text: 制御文字 U+001B を含められません"]);
     expect(run([{ op: "overview" }], base()).errors).toEqual(["ops[0] overview.text: 必須の項目です"]);
-    expect(run([{ op: "overview", text: "x", visual: { type: "list", items: ["a"] } }], base()).errors).toEqual(["ops[0] overview.visual.items: 個数 1 が下限 2 を下回っています"]);
+    expect(run([{ op: "overview", text: "x", visuals: [{ type: "list", items: ["a"] }, null] }], base()).errors).toEqual([
+      "ops[0] overview.visuals[0].items: 個数 1 が下限 2 を下回っています",
+      "ops[0] overview.visuals[1]: オブジェクトで指定してください",
+    ]);
   });
 
-  test("reset clears it, and a board written before overviews existed still loads", () => {
-    const board = ok([{ op: "overview", text: "x" }, { op: "reset" }], base());
-    expect(board.overview).toBeNull();
+  test("reset clears it; older boards load, a single visual becoming a list of one", () => {
+    expect(ok([{ op: "overview", text: "x" }, { op: "reset" }], base()).overview).toBeNull();
     const old = { version: 1, title: "t", rev: 1, next_card: 1, threads: [] as unknown[] };
     expect(fromJSON(old).overview).toBeNull();
+    const single = { ...old, overview: { text: "x", visual: { type: "list", items: ["a", "b"], ordered: false } } };
+    expect(fromJSON(single).overview).toEqual({ text: "x", visuals: [{ type: "list", items: ["a", "b"], ordered: false }] });
+    expect(fromJSON({ ...old, overview: { text: "x", visual: null } }).overview).toEqual({ text: "x", visuals: [] });
+  });
+});
+
+describe("table", () => {
+  const card = (visual: unknown) => run([{ op: "card", thread: "a", role: "fact", title: "x", visual }], base()).errors;
+
+  test("accepts columns with rows of the same length, blank cells included", () => {
+    expect(card({ type: "table", columns: ["項目", "現状", "案"], rows: [["A", "", "x"], ["B", "y", " "]] })).toEqual([]);
+  });
+
+  test("checks the number of columns and rows", () => {
+    expect(card({ type: "table", columns: ["a"], rows: [["x"]] })).toEqual(["ops[0] card.visual.columns: 個数 1 が下限 2 を下回っています"]);
+    expect(card({ type: "table", columns: ["a", "b", "c", "d", "e"], rows: [["1", "2", "3", "4", "5"]] })).toEqual(["ops[0] card.visual.columns: 個数 5 が上限 4 を超えています"]);
+    expect(card({ type: "table", columns: ["a", "b"], rows: [] })).toEqual(["ops[0] card.visual.rows: 個数 0 が下限 1 を下回っています"]);
+    expect(card({ type: "table", columns: ["a", "b"], rows: Array.from({ length: 7 }, () => ["1", "2"]) })).toEqual(["ops[0] card.visual.rows: 個数 7 が上限 6 を超えています"]);
+  });
+
+  test("checks that each row has one cell per column", () => {
+    expect(card({ type: "table", columns: ["a", "b"], rows: [["1"], ["1", "2"], "x"] })).toEqual([
+      "ops[0] card.visual.rows[0]: セル数 1 が columns の数 2 と一致しません",
+      "ops[0] card.visual.rows[2]: 配列で指定してください",
+    ]);
+  });
+
+  test("checks widths, newlines and control characters", () => {
+    expect(card({ type: "table", columns: ["あ".repeat(11), "b"], rows: [["x".repeat(41), "a\nb"]] })).toEqual([
+      "ops[0] card.visual.columns[0]: 幅 22 が上限 20 を超えています (全角 10 文字まで)",
+      "ops[0] card.visual.rows[0][0]: 幅 41 が上限 40 を超えています (全角 20 文字まで)",
+      "ops[0] card.visual.rows[0][1]: 改行を含められません",
+    ]);
+    expect(card({ type: "table", columns: ["a", "b"], rows: [["\t", "\x1b"]] })).toEqual([
+      "ops[0] card.visual.rows[0][0]: 制御文字 U+0009 を含められません",
+      "ops[0] card.visual.rows[0][1]: 制御文字 U+001B を含められません",
+    ]);
   });
 });
 
