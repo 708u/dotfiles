@@ -55,6 +55,9 @@ function storedReveals(): Record<string, StoredReveals> {
 
 const spinner = (t: Colors) => div().w(14).flex_none().text_center().text_size(13).text_color(t.working).frames(SPINNER, 80);
 
+// What each mark at the start of a topic row stands for, now that the row carries no chip.
+const MARK_NAMES: Record<Status, string> = { active: "Now", waiting: "Needs you", open: "Open", done: "Resolved", dropped: "Dropped" };
+
 function statusMark(status: Status, t: Colors) {
   const [glyph, color] = ({
     active: ["●", t.working], waiting: ["◆", t.blocked], open: ["○", t.idle ?? t.dim], done: ["✓", t.done], dropped: ["×", t.dim],
@@ -359,10 +362,10 @@ export default class Focus extends View {
       .when(selected, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
       .on_click((_e, cx) => this.pick(th, cx))
       .child(h_flex().h(22).gap(7).items_center()
-        .child(answered ? spinner(t) : statusMark(th.status, t))
+        .child((answered ? spinner(t) : statusMark(th.status, t)).id(`thread-mark-${th.id}`)
+          .tooltip(answered ? "Answered · waiting for Claude" : MARK_NAMES[th.status]))
         .child(div().id(`thread-title-${th.id}`).flex_1().min_w(0).truncate().text_color(ink).tooltip(th.title)
           .when(th.status === "dropped", el => el.line_through()).child(th.title))
-        .when(th.status === "waiting", el => el.child(answered ? chip("Answered", t.working) : chip("Needs you", t.blocked)))
         .when(count > 0, el => el.child(div().id(`thread-unread-${th.id}`).flex_none().text_size(11.5).text_color(t.accent).tooltip(`${count} unread`).child(String(count)))))
       // Wraps rather than cuts off, so more of the outcome shows.
       .when(Boolean(outcome), el => el.child(div().id(`thread-outcome-${th.id}`).pl(21).pb(2).text_size(11.5).text_color(t.muted)
