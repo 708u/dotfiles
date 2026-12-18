@@ -1,0 +1,5 @@
+{
+  "name": "focus-board",
+  "version": "0.1.0",
+  "description": "圧縮や再開のあとも focus-board の board を更新し続けるよう、board を context に読み込む"
+}

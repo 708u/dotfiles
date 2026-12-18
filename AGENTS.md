@@ -195,6 +195,11 @@ claude plugin install natural-japanese-gate@natural-japanese-gate
 claude plugin marketplace add \
   ./.config/claude/plugins/format-on-edit
 claude plugin install format-on-edit@format-on-edit
+
+# コンテキストが圧縮された後、またはセッションが再開された後は、ボードの更新を続けられるように、focus-board スキルのボードをセッションに渡す。
+claude plugin marketplace add \
+  ./.config/claude/plugins/focus-board
+claude plugin install focus-board@focus-board
 ```
 
 ## Codex プラグイン (手動セットアップ)

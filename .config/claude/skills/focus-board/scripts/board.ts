@@ -2,19 +2,19 @@
 //   bun board.ts apply   reads a JSON array of operations from stdin, checks and applies them
 //   bun board.ts show    prints the board, with each thread's cards
 //   bun board.ts path    prints where the board is kept
+//   bun board.ts hook    SessionStart hook: after a compaction or a resume, prints the board for the context
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { applyOps, emptyBoard, fromJSON, nextRev, summary } from "./ops";
 import type { Board } from "./ops";
+import { hookContext, hookSession, safeKey } from "./session";
 
 const fail = (message: string): never => {
   console.error(message);
   process.exit(1);
 };
-
-const safe = (name: string) => name.replace(/[^A-Za-z0-9._-]/g, "-");
 
 // One board per Claude Code session, so a resumed session finds its board again.
 function boardKey(): string {
@@ -23,15 +23,15 @@ function boardKey(): string {
   const result = spawnSync("hc", ["get", terminal, "--json"], { encoding: "utf8" });
   try {
     const session = JSON.parse(result.stdout ?? "").labels?.["cc.session"];
-    if (typeof session === "string" && session) return safe(session);
+    if (typeof session === "string" && session) return safeKey(session);
   } catch {}
-  return `terminal-${safe(terminal)}`;
+  return `terminal-${safeKey(terminal)}`;
 }
 
-function boardPath(): string {
+function boardPath(key: () => string = boardKey): string {
   if (process.env.FOCUS_BOARD_FILE) return resolve(process.env.FOCUS_BOARD_FILE);
   const state = process.env.XDG_STATE_HOME || join(homedir(), ".local", "state");
-  return resolve(state, "focus-board", `${boardKey()}.json`);
+  return resolve(state, "focus-board", `${key()}.json`);
 }
 
 function load(path: string): Board {
@@ -84,15 +84,28 @@ async function apply(path: string) {
   console.log(summary(board, false));
 }
 
+// Runs in every session, so any failure ends quietly with nothing on stdout and exit 0.
+async function hook() {
+  try {
+    const session = hookSession(await Bun.stdin.text());
+    if (!session) return;
+    const path = boardPath(() => safeKey(session));
+    const context = hookContext(existsSync(path) ? readFileSync(path, "utf8") : null);
+    if (context) console.log(context);
+  } catch {}
+}
+
 const command = process.argv[2];
-const path = boardPath();
-if (command === "apply") {
-  await apply(path);
+if (command === "hook") {
+  await hook();
+} else if (command === "apply") {
+  await apply(boardPath());
 } else if (command === "show") {
+  const path = boardPath();
   console.log(existsSync(path) ? summary(load(path), true) : `(no board at ${path})`);
 } else if (command === "path") {
-  console.log(path);
+  console.log(boardPath());
 } else {
-  console.error("usage: bun board.ts apply|show|path");
+  console.error("usage: bun board.ts apply|show|path|hook");
   process.exit(2);
 }
