@@ -105,6 +105,8 @@ in
       settings=$claudeDir/settings.json
       pluginsDir=$claudeDir/plugins
       claude=${home}/.local/bin/claude
+      # claude CLI は git で marketplace と plugin を取得するが、activation の PATH には git が含まれていない。
+      claudePath=${lib.makeBinPath [ config.programs.git.package ]}:$PATH
 
       if [[ -f $settings ]]; then
         merged=$(mktemp)
@@ -124,12 +126,12 @@ in
         known=$(${jq} -r 'keys[]' "$pluginsDir/known_marketplaces.json" 2>/dev/null || true)
         while IFS=$'\t' read -r name source; do
           grep -qxF "$name" <<< "$known" && continue
-          run ${timeout} 120 "$claude" plugin marketplace add "$source" < /dev/null \
+          run env PATH="$claudePath" ${timeout} 120 "$claude" plugin marketplace add "$source" < /dev/null \
             || warnEcho "Claude Code: could not add the marketplace $name"
         done < ${marketplacesFile}
         while read -r id; do
           grep -qxF "$id" <<< "$installed" && continue
-          run ${timeout} 300 "$claude" plugin install "$id" < /dev/null \
+          run env PATH="$claudePath" ${timeout} 300 "$claude" plugin install "$id" < /dev/null \
             || warnEcho "Claude Code: could not install $id"
         done < ${enabledFile}
       else
