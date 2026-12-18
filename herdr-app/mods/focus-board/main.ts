@@ -448,7 +448,6 @@ export default class Focus extends View {
           .cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
           .on_click((_e, cx) => { this.pending = null; cx.notify(); })
           .child("Cancel"))))
-      .when(thread.status === "waiting" && thread.multiple && this.canReply(), el => el.child(div().text_size(11.5).text_color(t.muted).child("Select any, then Send")))
       .when(thread.status === "waiting" && this.canReply() && answerable, el => el.child(this.answer(thread, t)));
   }
 
