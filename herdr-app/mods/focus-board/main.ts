@@ -26,6 +26,8 @@ import type { Colors } from "./visuals.js";
 const DEFAULT_WIDTH = 368;
 const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const KEPT_BOARDS = 40;
+// The shown topic's slot keeps this height whatever it holds, so what lies below never moves.
+const TOPIC_SLOT = 176;
 // How much of a question's status color its card takes on, over the raised surface.
 const BANNER_TINT = 0.16;
 // image() reads files under the app's home, so figures are written there.
@@ -538,18 +540,42 @@ export default class Focus extends View {
         .child(`Next (${left} more)`)));
   }
 
+  // The shown topic in a box of fixed height: its question card, or a plain card with the topic and
+  // its latest card. The box's frame is placed absolutely inside a sized container, so content that
+  // doesn't fit scrolls inside the frame instead of making it taller.
+  topicSlot(thread: Thread, t: Colors, live: boolean) {
+    const frame = this.banner(thread, t, live) ?? this.plainTopic(thread, t);
+    return div().flex_none().px(14).pt(12)
+      .child(div().relative().h(TOPIC_SLOT).child(frame.id(`topic-slot-${thread.id}`).absolute().inset_0().overflow_y_scrollbar()));
+  }
+
+  plainTopic(thread: Thread, t: Colors) {
+    const [label, color] = ({
+      active: ["Now", t.working], open: ["Open", t.dim], waiting: ["Needs you", t.blocked], done: ["Resolved", t.done], dropped: ["Dropped", t.dim],
+    } as Record<Status, [string, Color]>)[thread.status];
+    const count = thread.cards.length;
+    const open = Math.min((this.reveals[thread.id] ?? sync(undefined, count)).revealed, count);
+    const latest = open > 0 ? thread.cards[open - 1] : null;
+    return v_flex().p(10).gap(3).rounded(8).border_1().border_color(t.border).bg(t.raised)
+      .child(div().text_size(10.5).font_semibold().text_color(color).child(label))
+      .child(div().text_size(14).font_semibold().child(thread.title))
+      .when(Boolean(latest), el => el
+        .child(div().pt(4).text_size(10.5).font_semibold().text_color(t.dim).child("Latest"))
+        .child(div().text_size(12.5).text_color(t.muted).child(latest.title)))
+      .when(!latest, el => el.child(div().pt(4).text_size(12.5).text_color(t.dim).child("No cards yet")));
+  }
+
   // Everything under the "Now" row, arranged for the width. live: false builds a layout without the
   // input states, which can each be shown only once, for a check to try the other arrangement.
   arrangement(board: Board, shown: Thread | null, t: Colors, width: number, figure: Figure, live: boolean) {
     const layout = layoutFor(width, this.sidebarSaved);
-    const banner = shown ? this.banner(shown, t, live) : null;
     const composer = live && shown && this.canReply() ? this.composer(shown, t) : null;
     const body = layout.kind === "side" ? layout.body : width;
     const content = Boolean(shown) || Boolean(board.overview);
     // The question stays above the scrolling area, and the reply field below it.
     const column = v_flex().flex_1().min_w(0).min_h(0)
-      .when(Boolean(banner), el => el.child(div().flex_none().px(14).pt(12).child(banner)))
-      .when(content, el => el.child(this.cardsArea(board, shown, t, body, figure, { overview: true, banner: Boolean(banner), live })))
+      .when(Boolean(shown), el => el.child(this.topicSlot(shown, t, live)))
+      .when(content, el => el.child(this.cardsArea(board, shown, t, body, figure, { overview: true, banner: Boolean(shown), live })))
       .when(Boolean(composer), el => el.child(composer));
     if (layout.kind === "side") {
       const lit = Boolean(this.drag) || this.handleHover;
@@ -678,6 +704,8 @@ export default class Focus extends View {
         // questions' cards are added so that it builds them too.
         .when(checking(), el => el
           .child(div().id("check-side").child(this.arrangement(board, shown, t, 1000, figure, false)))
+          // The shown topic has a question card, so a topic without one is added for the plain slot.
+          .children(board.threads.filter(th => th.status === "active" && !th.outcome).slice(0, 1).map(th => this.topicSlot(th, t, false)))
           .children(board.threads.filter(th => th.status === "waiting" && th.id !== shown?.id).map(th => this.banner(th, t, false)))))
       .when(!board && !this.shown, el => el.child(v_flex().p(14).gap(4).text_size(12.5)
         .child(div().text_color(t.muted).child("The questions this conversation is working through show here, one card at a time."))
