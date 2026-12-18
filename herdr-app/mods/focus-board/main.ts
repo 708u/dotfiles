@@ -15,7 +15,7 @@ import { SAMPLE, SAMPLE_SHOWN, SAMPLE_ANSWERED, SAMPLE_CONFIRM } from "./sample.
 import { livePending, pressOption } from "./choice.js";
 import type { PendingChoice } from "./choice.js";
 import { answeredThread, combineAnswer, latestSent, replyBody, replyText, sendError, sentFromShared } from "./reply.js";
-import { POPUP_WIDTH, answerHeight, answerProps } from "./popup.js";
+import { answerHeight, answerProps, placeAnswer } from "./popup.js";
 import type { AnswerProps } from "./popup.js";
 import type { ReplyTarget, SentReply } from "./reply.js";
 import { chip, visual } from "./visuals.js";
@@ -95,6 +95,9 @@ export default class Focus extends View {
   declare pending: PendingChoice | null;
   declare popup: AnswerProps | null;
   declare popupMode: boolean;
+  // Window px, from the last press: the panel's left edge, and the pressed row's bottom and pointer.
+  declare panelLeft: number | null;
+  declare pressAt: { bottom: number | null; y: number } | null;
   declare handle: ReturnType<AsyncContext["focus_handle"]>;
   declare figures: Map<string, "writing" | "ready" | "failed">;
 
@@ -115,6 +118,7 @@ export default class Focus extends View {
     this.figures = new Map();
     this.answers = { options: this.answerState("Or type your answer…"), alone: this.answerState("Type your answer…") };
     this.handle = cx.focus_handle();
+    this.panelLeft = null; this.pressAt = null;
     // An answer popup holds one question from its props and reads no board file.
     this.popupMode = props()?.answer !== undefined;
     this.popup = this.popupMode ? answerProps(props().answer) : null;
@@ -372,22 +376,32 @@ export default class Focus extends View {
     cx.notify();
   }
 
-  // "Needs you" as a button: the answer opens where the pointer already is, over the panel, so
-  // nothing below moves.
+  // Pressing the row opens the answer; the chip only says so.
   answerChip(th: Thread, t: Colors) {
     return h_flex().id(`answer-${th.id}`).h(18).px(6).flex_none().items_center().rounded(5)
       .bg(withAlpha(t.blocked, "26")).text_color(t.blocked).text_size(10.5).font_semibold().cursor_pointer()
       .hover(s => s.bg(withAlpha(t.blocked, "40"))).tooltip("Answer here")
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => { cx.stop_propagation(); this.openAnswer(th); })
       .child("Needs you");
+  }
+
+  answerable(th: Thread) {
+    return th.status === "waiting" && th.id !== this.answered && this.canReply();
+  }
+
+  // A waiting question shows in the body as before, and its answer also opens where the pointer
+  // already is, over the panel, so nothing below moves.
+  pressRow(th: Thread, cx: Context) {
+    this.pick(th, cx);
+    if (this.answerable(th)) this.openAnswer(th);
   }
 
   openAnswer(th: Thread) {
     const terminal = this.source?.terminal;
     if (checking() || !this.board || !this.shown || !terminal) return;
+    const zoom = (settings().zoom as number) || 1;
+    const { at, width } = placeAnswer(this.width, zoom, this.panelLeft, this.pressAt?.bottom ?? null, this.pressAt?.y ?? null);
     openOverlay({
-      mod: "focus-board", kind: "popup", at: "pointer", frame: "none", width: POPUP_WIDTH, height: answerHeight(th),
+      mod: "focus-board", kind: "popup", at, frame: "none", width, height: answerHeight(th, width),
       props: { answer: {
         board: this.shown, rev: this.board.rev, terminal,
         thread: { id: th.id, title: th.title, outcome: th.outcome, options: th.options, confirm: th.confirm, multiple: th.multiple },
@@ -422,12 +436,17 @@ export default class Focus extends View {
     const answered = th.id === this.answered;
     return v_flex().id(`thread-${th.id}`).px(8).py(3).rounded(7).flex_none().cursor_pointer()
       .when(selected, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
-      .on_click((_e, cx) => this.pick(th, cx))
+      // A click has no position, so the press records where the row ends.
+      .on_mouse_down("left", e => {
+        const top = e.local_position ? e.position.y - e.local_position.y : null;
+        this.pressAt = { bottom: top !== null && e.bounds ? top + e.bounds.height : null, y: e.position.y };
+      })
+      .on_click((_e, cx) => this.pressRow(th, cx))
       .child(h_flex().h(22).gap(7).items_center()
         .child(answered ? spinner(t) : statusMark(th.status, t))
         .child(div().id(`thread-title-${th.id}`).flex_1().min_w(0).truncate().text_color(ink).tooltip(th.title)
           .when(th.status === "dropped", el => el.line_through()).child(th.title))
-        .when(th.status === "waiting", el => el.child(answered ? chip("Answered", t.working) : this.canReply() ? this.answerChip(th, t) : chip("Needs you", t.blocked)))
+        .when(th.status === "waiting", el => el.child(answered ? chip("Answered", t.working) : this.answerable(th) ? this.answerChip(th, t) : chip("Needs you", t.blocked)))
         .when(count > 0, el => el.child(div().id(`thread-unread-${th.id}`).flex_none().text_size(11.5).text_color(t.accent).tooltip(`${count} unread`).child(String(count)))))
       .when(Boolean(outcome), el => el.child(div().id(`thread-outcome-${th.id}`).pl(21).pb(2).truncate().text_size(11.5).text_color(t.muted)
         .tooltip(outcome).child(`→ ${outcome}`)));
@@ -653,6 +672,8 @@ export default class Focus extends View {
     const figure: Figure = source => this.figure(source, t, cx);
     const status = checking() ? "working" : agentStatus(this.source, agents(), spaces());
     return v_flex().id("focus-root").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
+      // Every press passes through here, which tells where the panel starts in the window.
+      .on_mouse_down("left", e => { if (e.local_position) this.panelLeft = e.position.x - e.local_position.x; })
       .on_size_change((size, cx) => {
         if (size.width === this.width) return;
         this.width = size.width;

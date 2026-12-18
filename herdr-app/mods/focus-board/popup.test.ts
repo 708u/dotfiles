@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { answerHeight, answerProps } from "./popup.js";
+import { answerHeight, answerProps, placeAnswer } from "./popup.js";
 
 const props = (thread: Record<string, unknown> = {}, rest: Record<string, unknown> = {}) => ({
   board: '[null,"/b.json"]', rev: 5, terminal: "t1",
@@ -31,6 +31,27 @@ describe("answerProps", () => {
   });
 });
 
+describe("placeAnswer", () => {
+  test("spans the panel under the pressed row", () => {
+    expect(placeAnswer(368, 1, 900, 140, 130)).toEqual({ at: { x: 908, y: 140 }, width: 352 });
+  });
+
+  test("divides the width by zoom but keeps window px for the position", () => {
+    expect(placeAnswer(736, 2, 1800, 280, 260)).toEqual({ at: { x: 1816, y: 280 }, width: 352 });
+  });
+
+  test("falls back to just under the pointer, then to the pointer itself", () => {
+    expect(placeAnswer(368, 1, 900, null, 130)).toEqual({ at: { x: 908, y: 142 }, width: 352 });
+    expect(placeAnswer(368, 1, null, 140, 130)).toEqual({ at: "pointer", width: 352 });
+    expect(placeAnswer(368, 1, 900, null, null)).toEqual({ at: "pointer", width: 352 });
+  });
+
+  test("uses the default width before the panel has a size", () => {
+    expect(placeAnswer(null, 1, 900, 140, 130).width).toBe(360);
+    expect(placeAnswer(150, 1, 900, 140, 130).width).toBe(200);
+  });
+});
+
 describe("answerHeight", () => {
   const thread = answerProps(props()).thread;
 
@@ -46,6 +67,11 @@ describe("answerHeight", () => {
     const plain = answerHeight({ ...thread, confirm: [] });
     expect(answerHeight(thread)).toBeGreaterThan(plain);
     expect(answerHeight({ ...thread, confirm: [], multiple: true })).toBeGreaterThan(plain);
+  });
+
+  test("needs less height when it is wider", () => {
+    const long = { ...thread, outcome: "あ".repeat(120) };
+    expect(answerHeight(long, 800)).toBeLessThan(answerHeight(long, 360));
   });
 
   test("wraps many options onto more rows", () => {

@@ -3,6 +3,21 @@ import { CONTROL, THREAD_ID } from "./state.js";
 import type { Thread } from "./state.js";
 
 export const POPUP_WIDTH = 360;
+// The gap between the panel's edges and the answer laid over it.
+export const POPUP_MARGIN = 8;
+
+export interface Placement { at: "pointer" | { x: number; y: number }; width: number }
+
+// Where the answer opens: across the panel, just under the pressed row. Event positions, the panel's
+// size and `at` are window px; the width is in the px elements are written in, so it is divided by zoom.
+// Without the panel's left edge or the row's position it opens at the pointer, still panel-wide.
+export function placeAnswer(panelWidth: number | null, zoom: number, panelLeft: number | null, rowBottom: number | null, pointerY: number | null): Placement {
+  const scale = zoom > 0 ? zoom : 1;
+  const width = panelWidth ? Math.max(200, Math.round(panelWidth / scale - 2 * POPUP_MARGIN)) : POPUP_WIDTH;
+  const y = rowBottom ?? (pointerY === null ? null : pointerY + 12 * scale);
+  if (panelLeft === null || y === null) return { at: "pointer", width };
+  return { at: { x: panelLeft + POPUP_MARGIN * scale, y }, width };
+}
 
 export interface AnswerProps { board: string; rev: number; terminal: string; thread: Thread }
 
