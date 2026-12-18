@@ -61,6 +61,10 @@ export default class Focus extends View {
   declare sending: boolean;
   declare sent: { rev: number } | null;
   declare sendFailure: string | null;
+  declare answers: { options: InputState; alone: InputState };
+  declare answerFocused: boolean;
+  declare answerDraft: string;
+  declare answerFor: string | null;
 
   init(_props: Props | undefined, cx: AsyncContext) {
     this.board = null; this.shown = null; this.wanted = null; this.lastText = undefined;
@@ -74,6 +78,9 @@ export default class Focus extends View {
     this.input.on("submit", (_e, cx) => this.submitDraft(cx));
     this.input.on("focus", (_e, cx) => { this.inputFocused = true; cx.notify(); });
     this.input.on("blur", (_e, cx) => { this.inputFocused = false; cx.notify(); });
+    // A placeholder is fixed when the state is made, so each wording gets its own state.
+    this.answerFocused = false; this.answerDraft = ""; this.answerFor = null;
+    this.answers = { options: this.answerState("Or type your answer…"), alone: this.answerState("Type your answer…") };
     if (checking()) {
       // Every card but the last open, so a check builds each visual and the Next button.
       this.board = SAMPLE;
@@ -87,8 +94,44 @@ export default class Focus extends View {
     cx.timer.every(3000, cx => this.refresh(cx, true));
   }
 
+  answerState(placeholder: string) {
+    const state = InputState.new({ placeholder });
+    state.on("change", (_e, cx) => { this.answerDraft = state.value(); this.sendFailure = null; cx.notify(); });
+    state.on("submit", (_e, cx) => this.submitAnswer(cx));
+    state.on("focus", (_e, cx) => { this.answerFocused = true; cx.notify(); });
+    state.on("blur", (_e, cx) => { this.answerFocused = false; cx.notify(); });
+    return state;
+  }
+
   async close() {
     this.input.release();
+    this.answers.options.release();
+    this.answers.alone.release();
+  }
+
+  answerInput(thread: Thread) {
+    return thread.options.length ? this.answers.options : this.answers.alone;
+  }
+
+  // An answer belongs to the question it was typed for, so it goes when that question stops waiting.
+  syncAnswer(thread: Thread | null) {
+    const waiting = thread?.status === "waiting" ? thread.id : null;
+    if (waiting === this.answerFor) return;
+    this.answerFor = waiting;
+    if (!this.answerDraft) return;
+    this.answers.options.set_value("");
+    this.answers.alone.set_value("");
+    this.answerDraft = "";
+  }
+
+  submitAnswer(cx: Context) {
+    const thread = this.shownThread();
+    if (thread?.status !== "waiting") return;
+    const state = this.answerInput(thread);
+    this.send({ thread: thread.id, card: null }, state.value(), cx, () => {
+      state.set_value("");
+      this.answerDraft = "";
+    });
   }
 
   refresh(cx: Context, tick = false) {
@@ -157,7 +200,7 @@ export default class Focus extends View {
   }
 
   // Typed into the terminal of the session that owns the board, as if the person wrote it there.
-  send(target: ReplyTarget, body: string, fromDraft: boolean, cx: Context) {
+  send(target: ReplyTarget, body: string, cx: Context, onSent?: () => void) {
     const text = replyText(target, body);
     const terminal = this.source?.terminal;
     if (!text || !terminal || this.sending || checking()) return;
@@ -171,11 +214,7 @@ export default class Focus extends View {
         const result = await hc(["send", terminal, text]);
         if (board !== this.shown) return;
         if (result.code !== 0) { this.sendFailure = sendError(result.stderr); return; }
-        if (fromDraft) {
-          this.input.set_value("");
-          this.draft = "";
-          this.replyTo = null;
-        }
+        onSent?.();
         this.sendFailure = null;
         this.sent = { rev: this.board?.rev ?? 0 };
       } catch {
@@ -191,7 +230,11 @@ export default class Focus extends View {
     const thread = this.shownThread();
     if (!thread) return;
     const re = this.replyTo?.thread === thread.id ? this.replyTo : null;
-    this.send({ thread: thread.id, card: re?.card ?? null }, this.input.value(), true, cx);
+    this.send({ thread: thread.id, card: re?.card ?? null }, this.input.value(), cx, () => {
+      this.input.set_value("");
+      this.draft = "";
+      this.replyTo = null;
+    });
   }
 
   pick(thread: Thread, cx: Context) {
@@ -250,17 +293,41 @@ export default class Focus extends View {
           .border_1().border_color(color).bg(t.background).text_size(12.5)
           .when(this.sending, b => b.opacity(0.5))
           .when(!this.sending, b => b.cursor_pointer().hover(s => s.bg(withAlpha(color, "26"))))
-          .on_click((_e, cx) => this.send({ thread: thread.id, card: null }, option, false, cx))
-          .child(option)))));
+          .on_click((_e, cx) => this.send({ thread: thread.id, card: null }, option, cx))
+          .child(option)))))
+      .when(thread.status === "waiting" && this.canReply(), el => el.child(this.answer(thread, t)));
+  }
+
+  // Shown where each reply was sent from: at the bottom composer and under a waiting question's answer.
+  sendStatus(where: string, t: Colors) {
+    if (this.sendFailure) return div().id(`${where}-send-error`).truncate().text_size(11.5).text_color(t.ansi1).tooltip(this.sendFailure).child(this.sendFailure);
+    return this.sent ? div().text_size(11.5).text_color(t.dim).child("Sent · waiting for Claude") : null;
+  }
+
+  answer(thread: Thread, t: Colors) {
+    const ready = this.answerDraft.trim() !== "" && !this.sending;
+    const status = this.sendStatus("focus-answer", t);
+    const state = this.answerInput(thread);
+    return v_flex().gap(4).pt(4)
+      .child(h_flex().gap(6).items_center()
+        .child(h_flex().id("focus-answer-input").flex_1().min_w(0).h(32).px(10).items_center().rounded(8).border_1()
+          .border_color(this.answerFocused ? t.accent : t.input).bg(t.background).cursor_text()
+          .on_click(() => state.focus())
+          .child(Input.new(state).flex_1().min_w(0).h_full().text_size(12.5).text_color(t.foreground)))
+        .child(h_flex().id("focus-answer-send").h(32).px(12).flex_none().items_center().rounded(8)
+          .bg(ready ? t.solid : t.raised).text_color(ready ? t.solid_foreground : t.dim).text_size(12.5).font_medium()
+          .when(ready, el => el.cursor_pointer().hover(s => s.opacity(0.88)))
+          .on_click((_e, cx) => this.submitAnswer(cx))
+          .child(this.sending ? "Sending…" : "Send")))
+      .when(Boolean(status), el => el.child(status));
   }
 
   composer(thread: Thread, t: Colors) {
     const re = this.replyTo;
     const ready = this.draft.trim() !== "" && !this.sending;
+    const status = this.sendStatus("focus", t);
     return v_flex().flex_none().px(10).pt(8).pb(10).gap(6).border_t(1).border_color(t.border)
-      .when(Boolean(this.sendFailure), el => el.child(div().id("focus-send-error").truncate().text_size(11.5).text_color(t.ansi1)
-        .tooltip(this.sendFailure).child(this.sendFailure)))
-      .when(Boolean(this.sent) && !this.sendFailure, el => el.child(div().text_size(11.5).text_color(t.dim).child("Sent · waiting for Claude")))
+      .when(Boolean(status), el => el.child(status))
       .when(!re, el => el.child(div().id("focus-reply-thread").h(20).flex().items_center().truncate().text_size(11.5).text_color(t.muted)
         .tooltip(thread.title).child(`Reply to: ${thread.title}`)))
       .when(Boolean(re), el => el.child(h_flex().h(20).gap(6).items_center().text_size(11.5).text_color(t.muted)
@@ -343,6 +410,7 @@ export default class Focus extends View {
     const auto = board ? current(board) : null;
     const shown = this.shownThread();
     if (this.replyTo && this.replyTo.thread !== shown?.id) this.replyTo = null;
+    this.syncAnswer(shown);
     const { done, total } = board ? progress(board) : { done: 0, total: 0 };
     return v_flex().id("focus-root").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
       .on_size_change((size, cx) => {
