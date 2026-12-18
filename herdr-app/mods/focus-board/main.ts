@@ -20,14 +20,12 @@ import type { ReplyTarget, SentReply } from "./reply.js";
 import { chip, visual } from "./visuals.js";
 import type { Figure } from "./visuals.js";
 import { staleFigures, svgHash, themeSvg } from "./svg.js";
-import { mix, withAlpha } from "./color.js";
+import { withAlpha } from "./color.js";
 import type { Colors } from "./visuals.js";
 
 const DEFAULT_WIDTH = 368;
 const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const KEPT_BOARDS = 40;
-// How much of a question's status color its card takes on, over the raised surface.
-const BANNER_TINT = 0.16;
 // The answer row and the confirm row that takes its place share this height.
 const ANSWER_ROW = 32;
 // image() reads files under the app's home, so figures are written there.
@@ -402,15 +400,15 @@ export default class Focus extends View {
     if (!look || !thread.outcome) return null;
     // Answered here, before Claude has written to the board: no second answer is offered meanwhile.
     if (thread.id === this.answered) {
-      return v_flex().p(10).gap(3).flex_none().rounded(8).border_1().border_color(t.working).bg(mix(t.raised, t.working, BANNER_TINT))
+      return v_flex().p(10).gap(3).flex_none().rounded(8).border_1().border_color(t.working).bg(t.raised)
         .child(div().text_size(10.5).font_semibold().text_color(t.working).child("Answered · waiting for Claude"))
         .child(div().text_size(13).child(thread.outcome))
         .child(div().pt(2).text_size(12.5).text_color(t.muted).child(`You: ${this.sent.body}`));
     }
     const [label, status] = look;
-    // The whole card takes the color of what it waits for: a picked option to confirm turns it to the warning color.
+    // The frame and label take the color of what the card waits for: a picked option to confirm turns them to the warning color.
     const color = thread.status === "waiting" && this.pending?.thread === thread.id ? t.ansi3 : status;
-    return v_flex().p(10).gap(3).flex_none().rounded(8).border_1().border_color(color).bg(mix(t.raised, color, BANNER_TINT))
+    return v_flex().p(10).gap(3).flex_none().rounded(8).border_1().border_color(color).bg(t.raised)
       .child(div().text_size(10.5).font_semibold().text_color(color).child(label))
       .child(div().text_size(13).child(thread.outcome))
       .when(thread.status === "waiting" && thread.options.length > 0 && this.canReply(), el => el.child(h_flex().flex_wrap().gap(6).pt(4)
