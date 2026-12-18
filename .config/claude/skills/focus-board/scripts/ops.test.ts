@@ -272,6 +272,39 @@ describe("multiple", () => {
   });
 });
 
+describe("confirm", () => {
+  const options = [{ label: "push して PR を作る", confirm: true }, "まだ作らない", { label: "後で", confirm: false }];
+
+  test("keeps options as labels and lists the ones to confirm", () => {
+    const board = ok([{ op: "wait", id: "a", ask: "どうする?", options }], base());
+    expect(board.threads[0].options).toEqual(["push して PR を作る", "まだ作らない", "後で"]);
+    expect(board.threads[0].confirm).toEqual(["push して PR を作る"]);
+    expect(summary(board, false)).toContain("  options: push して PR を作る (confirm) | まだ作らない | 後で");
+  });
+
+  test("goes back to empty wherever the options are cleared", () => {
+    const waiting = () => ok([{ op: "wait", id: "a", ask: "?", options }], base());
+    for (const op of [{ op: "wait", id: "a", ask: "?" }, { op: "wait", id: "a", ask: "?", options: ["x", "y"] }, { op: "focus", id: "a" }, { op: "resolve", id: "a", outcome: "x" }, { op: "drop", id: "a", reason: "x" }, { op: "reopen", id: "a" }]) {
+      expect(ok([op], waiting()).threads[0].confirm).toEqual([]);
+    }
+  });
+
+  test("checks a label like a plain option, and confirm as a boolean", () => {
+    const wait = (opts: unknown) => run([{ op: "wait", id: "a", ask: "?", options: opts }], base()).errors;
+    expect(wait([{ label: "x", confirm: "yes" }, "y"])).toEqual(["ops[0] wait.options[0].confirm: true か false で指定してください"]);
+    expect(wait([{ label: "x", confirm: true, danger: true }, "y"])).toEqual(["ops[0] wait.options[0].danger: 未知の項目です (使える項目: label, confirm)"]);
+    expect(wait([{ confirm: true }, "y"])).toEqual(["ops[0] wait.options[0].label: 必須の項目です"]);
+    expect(wait([{ label: "x", confirm: true }, "x"])).toEqual(['ops[0] wait.options[1]: "x" が重複しています']);
+    expect(wait([{ label: "あ".repeat(17), confirm: true }, "y"])).toEqual(["ops[0] wait.options[0].label: 幅 34 が上限 32 を超えています (全角 16 文字まで)"]);
+    expect(wait([{ label: "x\x1b", confirm: true }, "y"])).toEqual(["ops[0] wait.options[0].label: 制御文字 U+001B を含められません"]);
+  });
+
+  test("a board written before it existed still loads", () => {
+    const old = { version: 1, title: "t", rev: 1, next_card: 1, threads: [{ id: "a", title: "A", status: "waiting", outcome: "?", options: ["x", "y"], cards: [] as unknown[] }] };
+    expect(fromJSON(old).threads[0].confirm).toEqual([]);
+  });
+});
+
 describe("cards", () => {
   test("numbers cards from next_card", () => {
     const board = ok([

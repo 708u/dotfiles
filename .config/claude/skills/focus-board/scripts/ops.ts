@@ -17,7 +17,8 @@ export type Visual =
   | { type: "svg"; source: string };
 
 export interface Card { id: number; role: Role; title: string; note: string | null; visual: Visual | null }
-export interface Thread { id: string; title: string; status: Status; outcome: string | null; options: string[]; multiple: boolean; cards: Card[] }
+// confirm: the options with a heavy result, which the panel sends only after a second press.
+export interface Thread { id: string; title: string; status: Status; outcome: string | null; options: string[]; multiple: boolean; confirm: string[]; cards: Card[] }
 export interface Overview { text: string; visuals: Visual[] }
 export interface Board { version: 1; title: string; rev: number; next_card: number; overview: Overview | null; threads: Thread[] }
 
@@ -176,6 +177,7 @@ export function fromJSON(value: unknown): Board | null {
       outcome: typeof t.outcome === "string" ? t.outcome : null,
       options: Array.isArray(t.options) ? t.options.filter((o): o is string => typeof o === "string") : [],
       multiple: t.multiple === true,
+      confirm: Array.isArray(t.confirm) ? t.confirm.filter((c): c is string => typeof c === "string") : [],
       cards,
     }];
   });
@@ -375,15 +377,26 @@ function visual(check: Check, value: unknown, at = "card.visual"): Visual | null
 }
 
 // Answers the panel offers as buttons on a waiting thread. Leaving them out clears the old ones.
-function choices(check: Check, value: unknown): string[] {
-  if (value === undefined || value === null) return [];
+// An option is a label, or {label, confirm} for one whose result is heavy enough to ask twice.
+function choices(check: Check, value: unknown): { options: string[]; confirm: string[] } {
+  if (value === undefined || value === null) return { options: [], confirm: [] };
   const seen = new Set<string>();
-  return check.list("wait.options", value, "wait.options").map((option, i) => {
-    const text = check.text(`wait.options[${i}]`, option, "wait.option");
-    if (text !== null && seen.has(text)) check.fail(`wait.options[${i}]`, `${JSON.stringify(text)} が重複しています`);
+  const confirm: string[] = [];
+  const options = check.list("wait.options", value, "wait.options").map((option, i) => {
+    const at = `wait.options[${i}]`;
+    let field = at, label: unknown = option;
+    if (isObject(option)) {
+      check.fields(at, option, ["label", "confirm"]);
+      field = `${at}.label`;
+      label = option.label;
+    }
+    const text = check.text(field, label, "wait.option");
+    if (text !== null && seen.has(text)) check.fail(field, `${JSON.stringify(text)} が重複しています`);
     seen.add(text);
+    if (isObject(option) && check.bool(`${at}.confirm`, option.confirm) && text !== null) confirm.push(text);
     return text;
   });
+  return { options, confirm };
 }
 
 const unresolved = (t: Thread) => t.status === "open" || t.status === "active" || t.status === "waiting";
@@ -429,7 +442,7 @@ export function applyOps(input: Board, ops: unknown): { board: Board; errors: st
         apply(() => {
           const thread = board.threads.find(t => t.id === id);
           if (thread) thread.title = title;
-          else board.threads.push({ id: id as string, title, status: "open", outcome: null, options: [], multiple: false, cards: [] });
+          else board.threads.push({ id: id as string, title, status: "open", outcome: null, options: [], multiple: false, confirm: [], cards: [] });
         });
         break;
       }
@@ -444,6 +457,7 @@ export function applyOps(input: Board, ops: unknown): { board: Board; errors: st
           thread.outcome = null;
           thread.options = [];
           thread.multiple = false;
+          thread.confirm = [];
         });
         break;
       }
@@ -453,7 +467,7 @@ export function applyOps(input: Board, ops: unknown): { board: Board; errors: st
         const field = { wait: "ask", resolve: "outcome", drop: "reason" }[name];
         const thread = find("id", op.id);
         const outcome = check.text(`${name}.${field}`, op[field], `${name}.${field}` as WidthKey);
-        const options = name === "wait" ? choices(check, op.options) : [];
+        const { options, confirm } = name === "wait" ? choices(check, op.options) : { options: [], confirm: [] };
         const multiple = name === "wait" && check.bool("wait.multiple", op.multiple);
         if (multiple && !options.length) check.fail("wait.multiple", "options が無いときは true にできません");
         apply(() => {
@@ -461,6 +475,7 @@ export function applyOps(input: Board, ops: unknown): { board: Board; errors: st
           thread.outcome = outcome;
           thread.options = options;
           thread.multiple = multiple;
+          thread.confirm = confirm;
         });
         break;
       }
@@ -471,6 +486,7 @@ export function applyOps(input: Board, ops: unknown): { board: Board; errors: st
           thread.outcome = null;
           thread.options = [];
           thread.multiple = false;
+          thread.confirm = [];
         });
         break;
       }
@@ -524,7 +540,7 @@ export function summary(board: Board, withCards: boolean): string {
   for (const status of ORDER) {
     for (const t of board.threads.filter(t => t.status === status)) {
       lines.push(`${t.status.padEnd(7)} ${t.id}  ${t.title}${t.outcome ? `  → ${t.outcome}` : ""}  (cards ${t.cards.length})`);
-      if (t.options.length) lines.push(`  options${t.multiple ? " (multiple)" : ""}: ${t.options.join(" | ")}`);
+      if (t.options.length) lines.push(`  options${t.multiple ? " (multiple)" : ""}: ${t.options.map(o => t.confirm.includes(o) ? `${o} (confirm)` : o).join(" | ")}`);
       if (withCards) for (const c of t.cards) lines.push(`  #${c.id} ${c.role}: ${c.title}`);
     }
   }

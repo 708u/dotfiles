@@ -138,6 +138,17 @@ describe("multiple", () => {
   });
 });
 
+describe("confirm", () => {
+  test("keeps labels of offered options on a waiting thread only", () => {
+    const board = normalizeBoard({ threads: [
+      thread("w", "waiting", { options: ["A", "B"], confirm: ["A", "gone", 3] }),
+      thread("o", "open", { options: ["A"], confirm: ["A"] }),
+      thread("old", "waiting", { options: ["A"] }),
+    ] });
+    expect(board.threads.map(t => t.confirm)).toEqual([["A"], [], []]);
+  });
+});
+
 describe("ordering", () => {
   const board = normalizeBoard({ threads: [thread("d1", "done"), thread("o1", "open"), thread("w1", "waiting"), thread("x", "dropped"), thread("a", "active"), thread("o2", "open"), thread("d2", "done")] });
 

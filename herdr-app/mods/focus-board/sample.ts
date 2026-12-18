@@ -6,6 +6,8 @@ import type { Board } from "./state.js";
 export const SAMPLE_SHOWN = "transport";
 // A waiting thread the check treats as already answered, so the list builds its answered row.
 export const SAMPLE_ANSWERED = "storage";
+// A single-choice waiting thread with an option to confirm, which the check shows picked.
+export const SAMPLE_CONFIRM = "publish";
 
 export const SAMPLE: Board = {
   title: "Focus panel の設計",
@@ -24,7 +26,7 @@ export const SAMPLE: Board = {
       title: "1 枚のカードの情報量",
       status: "active",
       outcome: null,
-      options: [], multiple: false,
+      options: [], multiple: false, confirm: [],
       cards: [{ id: 8, role: "idea", title: "幅の上限を CLI で検証する", note: null, visual: null }],
     },
     {
@@ -34,6 +36,7 @@ export const SAMPLE: Board = {
       outcome: "更新の通知に label を使ってよいか",
       options: ["label にする", "watchFolder にする", "もう少し調べる"],
       multiple: true,
+      confirm: [],
       cards: [
         { id: 1, role: "fact", title: "mod は HTML を描画できない", note: "GPUI の要素を組み立てて描画する", visual: { type: "flow", nodes: ["Claude Code", "状態ファイル", "Focus panel"], edges: ["書く", "読む"], highlight: 1 } },
         { id: 2, role: "idea", title: "更新は terminal の label で知らせる", note: null, visual: { type: "compare", options: [{ name: "label", points: ["render で差分を検出できる", "remote でも同じ"], chosen: true }, { name: "watchFolder", points: ["ローカルのみ"], chosen: false }] } },
@@ -46,9 +49,10 @@ export const SAMPLE: Board = {
         { id: 7, role: "idea", title: "残りのカードは Next で開く", note: null, visual: null },
       ],
     },
-    { id: "storage", title: "board をどこに保存するか", status: "waiting", outcome: "XDG_STATE_HOME の下でよいか", options: ["よい", "別の場所"], multiple: false, cards: [] },
-    { id: "layout", title: "panel のどこに置くか", status: "open", outcome: null, options: [], multiple: false, cards: [] },
-    { id: "naming", title: "panel の名前", status: "done", outcome: "Focus にする", options: [], multiple: false, cards: [] },
-    { id: "html", title: "HTML で描画する", status: "dropped", outcome: "mod では使えない", options: [], multiple: false, cards: [] },
+    { id: "storage", title: "board をどこに保存するか", status: "waiting", outcome: "XDG_STATE_HOME の下でよいか", options: ["よい", "別の場所"], multiple: false, confirm: [], cards: [] },
+    { id: "publish", title: "変更をどう公開するか", status: "waiting", outcome: "PR を作ってよいか", options: ["push して PR を作る", "まだ作らない"], multiple: false, confirm: ["push して PR を作る"], cards: [] },
+    { id: "layout", title: "panel のどこに置くか", status: "open", outcome: null, options: [], multiple: false, confirm: [], cards: [] },
+    { id: "naming", title: "panel の名前", status: "done", outcome: "Focus にする", options: [], multiple: false, confirm: [], cards: [] },
+    { id: "html", title: "HTML で描画する", status: "dropped", outcome: "mod では使えない", options: [], multiple: false, confirm: [], cards: [] },
   ],
 };

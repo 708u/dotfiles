@@ -11,7 +11,9 @@ import { sync, syncAll, next, unread, cleanReveals } from "./reveal.js";
 import type { Reveals } from "./reveal.js";
 import { pickSource, sourceKey, boardKey, agentStatus } from "./source.js";
 import type { Source } from "./source.js";
-import { SAMPLE, SAMPLE_SHOWN, SAMPLE_ANSWERED } from "./sample.js";
+import { SAMPLE, SAMPLE_SHOWN, SAMPLE_ANSWERED, SAMPLE_CONFIRM } from "./sample.js";
+import { livePending, pressOption } from "./choice.js";
+import type { PendingChoice } from "./choice.js";
 import { answeredThread, combineAnswer, replyBody, replyText, sendError } from "./reply.js";
 import type { ReplyTarget, SentReply } from "./reply.js";
 import { chip, visual } from "./visuals.js";
@@ -84,6 +86,7 @@ export default class Focus extends View {
   declare answerDraft: string;
   declare answerFor: string | null;
   declare chosen: Set<string>;
+  declare pending: PendingChoice | null;
   declare figures: Map<string, "writing" | "ready" | "failed">;
 
   init(_props: Props | undefined, cx: AsyncContext) {
@@ -99,7 +102,7 @@ export default class Focus extends View {
     this.input.on("focus", (_e, cx) => { this.inputFocused = true; cx.notify(); });
     this.input.on("blur", (_e, cx) => { this.inputFocused = false; cx.notify(); });
     // A placeholder is fixed when the state is made, so each wording gets its own state.
-    this.answerFocused = false; this.answerDraft = ""; this.answerFor = null; this.chosen = new Set();
+    this.answerFocused = false; this.answerDraft = ""; this.answerFor = null; this.chosen = new Set(); this.pending = null;
     this.figures = new Map();
     this.answers = { options: this.answerState("Or type your answer…"), alone: this.answerState("Type your answer…") };
     if (checking()) {
@@ -113,6 +116,7 @@ export default class Focus extends View {
       this.answerFor = SAMPLE_SHOWN;
       this.chosen = new Set(SAMPLE.threads.find(th => th.id === SAMPLE_SHOWN).options.slice(0, 1));
       this.sent = { thread: SAMPLE_ANSWERED, body: "よい", rev: SAMPLE.rev };
+      this.pending = { thread: SAMPLE_CONFIRM, option: SAMPLE.threads.find(th => th.id === SAMPLE_CONFIRM).confirm[0], rev: SAMPLE.rev };
       return;
     }
     // Render runs when the labels change, but nothing promises that for a hidden panel or a layout-named file.
@@ -187,6 +191,7 @@ export default class Focus extends View {
     if (waiting === this.answerFor) return;
     this.answerFor = waiting;
     this.chosen = new Set();
+    this.pending = null;
     if (!this.answerDraft) return;
     this.answers.options.set_value("");
     this.answers.alone.set_value("");
@@ -204,6 +209,20 @@ export default class Focus extends View {
       this.answerDraft = "";
       this.chosen = new Set();
     });
+  }
+
+  pressOption(thread: Thread, option: string, cx: Context) {
+    if (this.sending) return;
+    const { pending, send } = pressOption(this.pending, thread, option, this.board?.rev ?? 0);
+    this.pending = pending;
+    if (send) this.send({ thread: thread.id, card: null }, send, cx);
+    else cx.notify();
+  }
+
+  confirmPending(cx: Context) {
+    const pending = this.pending;
+    if (!pending || this.sending) return;
+    this.send({ thread: pending.thread, card: null }, pending.option, cx, () => { this.pending = null; });
   }
 
   toggleOption(option: string, cx: Context) {
@@ -363,7 +382,8 @@ export default class Focus extends View {
       .when(Boolean(c.visual), el => el.child(visual(c.visual, { t, width, room: width - 28 - 26, font: settings().font_family as string, key: `${thread.id}-${index}`, figure })));
   }
 
-  banner(thread: Thread, t: Colors) {
+  // answerable: false leaves out the answer field, whose input state can be shown only once.
+  banner(thread: Thread, t: Colors, answerable = true) {
     const look = ({ waiting: ["Needs you", t.blocked], done: ["Resolved", t.done], dropped: ["Dropped", t.dim] } as Partial<Record<Status, [string, Color]>>)[thread.status];
     if (!look || !thread.outcome) return null;
     // Answered here, before Claude has written to the board: no second answer is offered meanwhile.
@@ -379,17 +399,30 @@ export default class Focus extends View {
       .child(div().text_size(13).child(thread.outcome))
       .when(thread.status === "waiting" && thread.options.length > 0 && this.canReply(), el => el.child(h_flex().flex_wrap().gap(6).pt(4)
         .children(thread.options.map((option, i) => {
-          const on = thread.multiple && this.chosen.has(option);
+          const twoStep = !thread.multiple && thread.confirm.includes(option);
+          const on = thread.multiple ? this.chosen.has(option) : this.pending?.thread === thread.id && this.pending.option === option;
+          const label = `${on ? "✓ " : ""}${option}${twoStep ? " …" : ""}`;
           return div().id(`option-${thread.id}-${i}`).px(10).py(4).rounded(7).border_1().text_size(12.5)
             .border_color(thread.multiple && !on ? t.input : color).bg(on ? withAlpha(color, "26") : t.background)
             .when(on, b => b.font_medium())
             .when(this.sending, b => b.opacity(0.5))
             .when(!this.sending, b => b.cursor_pointer().hover(s => s.bg(withAlpha(color, "26"))))
-            .on_click((_e, cx) => thread.multiple ? this.toggleOption(option, cx) : this.send({ thread: thread.id, card: null }, option, cx))
-            .child(on ? `✓ ${option}` : option);
+            .on_click((_e, cx) => thread.multiple ? this.toggleOption(option, cx) : this.pressOption(thread, option, cx))
+            .child(label);
         }))))
+      .when(this.pending?.thread === thread.id && this.canReply(), el => el.child(h_flex().gap(8).pt(2).items_center()
+        .child(div().id(`confirm-send-${thread.id}`).h(28).px(12).flex().items_center().min_w(0).rounded(7).bg(t.solid).text_color(t.solid_foreground)
+          .text_size(12.5).font_medium().truncate()
+          .when(this.sending, b => b.opacity(0.5))
+          .when(!this.sending, b => b.cursor_pointer().hover(s => s.opacity(0.88)))
+          .on_click((_e, cx) => this.confirmPending(cx))
+          .child(this.sending ? "Sending…" : `Send「${this.pending.option}」`))
+        .child(div().id(`confirm-cancel-${thread.id}`).h(28).px(6).flex().flex_none().items_center().rounded(7).text_size(12.5).text_color(t.muted)
+          .cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
+          .on_click((_e, cx) => { this.pending = null; cx.notify(); })
+          .child("Cancel"))))
       .when(thread.status === "waiting" && thread.multiple && this.canReply(), el => el.child(div().text_size(11.5).text_color(t.muted).child("Select any, then Send")))
-      .when(thread.status === "waiting" && this.canReply(), el => el.child(this.answer(thread, t)));
+      .when(thread.status === "waiting" && this.canReply() && answerable, el => el.child(this.answer(thread, t)));
   }
 
   // Shown where each reply was sent from: at the bottom composer and under a waiting question's answer.
@@ -466,6 +499,8 @@ export default class Focus extends View {
     return v_flex().id("focus-cards").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).px(14).py(12).gap(10)
       .when(Boolean(board.overview), el => el.child(this.overview(board.overview, t, width, figure)))
       .when(Boolean(banner), el => el.child(banner))
+      // A check renders once, so the other waiting questions' banners are added for it to build too.
+      .when(checking(), el => el.children(board.threads.filter(th => th.status === "waiting" && th.id !== thread?.id).map(th => this.banner(th, t, false))))
       .children(thread ? thread.cards.slice(0, open).map((c, i) => this.card(c, i, i === open - 1, thread, t, width, figure)) : [])
       .when(Boolean(thread) && count === 0 && !banner && !board.overview, el => el.child(div().text_size(12.5).text_color(t.dim).child("No cards yet")))
       .when(left > 0, el => el.child(h_flex().id("focus-next").h(30).flex_none().px(12).items_center().justify_center().rounded(7)
@@ -522,6 +557,7 @@ export default class Focus extends View {
     this.syncAnswer(shown);
     const { done, total } = board ? progress(board) : { done: 0, total: 0 };
     this.answered = answeredThread(this.sent, board);
+    this.pending = livePending(this.pending, board);
     const figure: Figure = source => this.figure(source, t, cx);
     const status = checking() ? "working" : agentStatus(this.source, agents(), spaces());
     return v_flex().id("focus-root").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)

@@ -20,7 +20,7 @@ export interface SvgVisual { type: "svg"; source: string }
 export type Visual = FlowVisual | CompareVisual | ChangeVisual | ListVisual | TermsVisual | CodeVisual | TableVisual | MarkdownVisual | SvgVisual;
 
 export interface Card { id: number | null; role: Role; title: string; note: string | null; visual: Visual | null }
-export interface Thread { id: string; title: string; status: Status; outcome: string | null; options: string[]; multiple: boolean; cards: Card[] }
+export interface Thread { id: string; title: string; status: Status; outcome: string | null; options: string[]; multiple: boolean; confirm: string[]; cards: Card[] }
 export interface Overview { text: string; visuals: Visual[] }
 export interface Board { title: string; rev: number; overview: Overview | null; threads: Thread[] }
 
@@ -127,7 +127,8 @@ export function normalizeBoard(value: unknown): Board | null {
     // They're sent to the terminal as typed, so one with a control character is dropped.
     const options = status === "waiting" ? texts(raw.options).filter(o => !CONTROL.test(o)) : [];
     const multiple = options.length > 0 && raw.multiple === true;
-    return [{ id, title, status, outcome: text(raw.outcome), options, multiple, cards: objects(raw.cards).map(normalizeCard).filter(Boolean) }];
+    const confirm = texts(raw.confirm).filter(c => options.includes(c));
+    return [{ id, title, status, outcome: text(raw.outcome), options, multiple, confirm, cards: objects(raw.cards).map(normalizeCard).filter(Boolean) }];
   });
   // An older board has one visual instead of a list.
   const o = value.overview;
