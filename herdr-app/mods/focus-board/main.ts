@@ -254,25 +254,29 @@ export default class Focus extends View {
           .child(option)))));
   }
 
-  composer(t: Colors) {
+  composer(thread: Thread, t: Colors) {
     const re = this.replyTo;
     const ready = this.draft.trim() !== "" && !this.sending;
     return v_flex().flex_none().px(10).pt(8).pb(10).gap(6).border_t(1).border_color(t.border)
       .when(Boolean(this.sendFailure), el => el.child(div().id("focus-send-error").truncate().text_size(11.5).text_color(t.ansi1)
         .tooltip(this.sendFailure).child(this.sendFailure)))
       .when(Boolean(this.sent) && !this.sendFailure, el => el.child(div().text_size(11.5).text_color(t.dim).child("Sent · waiting for Claude")))
+      .when(!re, el => el.child(div().id("focus-reply-thread").h(20).flex().items_center().truncate().text_size(11.5).text_color(t.muted)
+        .tooltip(thread.title).child(`Reply to: ${thread.title}`)))
       .when(Boolean(re), el => el.child(h_flex().h(20).gap(6).items_center().text_size(11.5).text_color(t.muted)
         .child(div().id("focus-reply-to").flex_1().min_w(0).truncate().tooltip(re.title).child(`Re: #${re.card} ${re.title}`))
         .child(div().id("focus-reply-clear").flex_none().px(4).rounded(4).text_color(t.dim).cursor_pointer()
           .hover(s => s.bg(t.hover).text_color(t.foreground)).tooltip("Reply to the question instead")
           .on_click((_e, cx) => { this.replyTo = null; cx.notify(); }).child("×"))))
       .child(h_flex().gap(6).items_center()
-        .child(Input.new(this.input).flex_1().min_w(0).h(32).px(10).rounded(8).border_1().border_color(this.inputFocused ? t.accent : t.input)
-          .bg(t.background).text_size(12.5).text_color(t.foreground))
-        .child(h_flex().id("focus-send").h(32).px(12).flex_none().items_center().rounded(8).bg(t.solid).text_color(t.solid_foreground)
-          .text_size(12.5).font_medium()
+        // The input draws only its text, so the frame around it is what shows where to type.
+        .child(h_flex().id("focus-input").flex_1().min_w(0).h(34).px(10).items_center().rounded(8).border_1()
+          .border_color(this.inputFocused ? t.accent : t.input).bg(t.raised).cursor_text()
+          .on_click(() => this.input.focus())
+          .child(Input.new(this.input).flex_1().min_w(0).h_full().text_size(12.5).text_color(t.foreground)))
+        .child(h_flex().id("focus-send").h(34).px(12).flex_none().items_center().rounded(8)
+          .bg(ready ? t.solid : t.raised).text_color(ready ? t.solid_foreground : t.dim).text_size(12.5).font_medium()
           .when(ready, el => el.cursor_pointer().hover(s => s.opacity(0.88)))
-          .when(!ready, el => el.opacity(0.5))
           .on_click((_e, cx) => this.submitDraft(cx))
           .child(this.sending ? "Sending…" : "Send")));
   }
@@ -359,7 +363,7 @@ export default class Focus extends View {
         .child(this.header(board, !this.picked || this.picked === auto?.id, t))
         .when(board.threads.length > 0, el => el.child(this.threads(board, shown, t)))
         .when(Boolean(shown), el => el.child(this.cards(shown, t, width)))
-        .when(Boolean(shown) && this.canReply(), el => el.child(this.composer(t))))
+        .when(Boolean(shown) && this.canReply(), el => el.child(this.composer(shown, t))))
       .when(!board && !this.shown, el => el.child(v_flex().p(14).gap(4).text_size(12.5)
         .child(div().text_color(t.muted).child("The questions this conversation is working through show here, one card at a time."))
         .child(div().text_color(t.dim).child("Ask Claude to run /focus-board in this space to start a board."))))
