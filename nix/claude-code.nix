@@ -122,16 +122,17 @@ in
 
       installed=$(${jq} -r '.plugins // {} | to_entries[] | select(any(.value[]; .scope == "user")) | .key' "$pluginsDir/installed_plugins.json" 2>/dev/null || true)
 
+      # デフォルトでは、timeout は子プロセスを別のプロセスグループで実行するため、claude CLI が端末を操作すると SIGTTOU で停止する。--foreground を指定すると、端末のフォアグラウンドプロセスグループに留まる。
       if [[ -x $claude ]]; then
         known=$(${jq} -r 'keys[]' "$pluginsDir/known_marketplaces.json" 2>/dev/null || true)
         while IFS=$'\t' read -r name source; do
           grep -qxF "$name" <<< "$known" && continue
-          run env PATH="$claudePath" ${timeout} 120 "$claude" plugin marketplace add "$source" < /dev/null \
+          run env PATH="$claudePath" ${timeout} --foreground 120 "$claude" plugin marketplace add "$source" < /dev/null \
             || warnEcho "Claude Code: could not add the marketplace $name"
         done < ${marketplacesFile}
         while read -r id; do
           grep -qxF "$id" <<< "$installed" && continue
-          run env PATH="$claudePath" ${timeout} 300 "$claude" plugin install "$id" < /dev/null \
+          run env PATH="$claudePath" ${timeout} --foreground 300 "$claude" plugin install "$id" < /dev/null \
             || warnEcho "Claude Code: could not install $id"
         done < ${enabledFile}
       else
