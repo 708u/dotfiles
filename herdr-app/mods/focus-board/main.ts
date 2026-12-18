@@ -395,18 +395,33 @@ export default class Focus extends View {
     }
     const [label, color] = look;
     return v_flex().p(10).gap(3).flex_none().rounded(8).border_1().border_color(color).bg(withAlpha(color, "14"))
-      .child(div().text_size(10.5).font_semibold().text_color(color).child(label))
+      .child(h_flex().gap(6).items_center()
+        .child(div().text_size(10.5).font_semibold().text_color(color).child(label))
+        .when(thread.status === "waiting" && thread.multiple, el => el.child(chip("Multiple", t.muted))))
       .child(div().text_size(13).child(thread.outcome))
       .when(thread.status === "waiting" && thread.options.length > 0 && this.canReply(), el => el.child(h_flex().flex_wrap().gap(6).pt(4)
         .children(thread.options.map((option, i) => {
           const twoStep = !thread.multiple && thread.confirm.includes(option);
           const on = thread.multiple ? this.chosen.has(option) : this.pending?.thread === thread.id && this.pending.option === option;
-          const label = `${on ? "✓ " : ""}${option}${twoStep ? " …" : ""}`;
-          return div().id(`option-${thread.id}-${i}`).px(10).py(4).rounded(7).border_1().text_size(12.5)
-            .border_color(thread.multiple && !on ? t.input : color).bg(on ? withAlpha(color, "26") : t.background)
+          // A multiple-choice option shows its pick in the checkbox instead.
+          const label = `${on && !thread.multiple ? "✓ " : ""}${option}`;
+          // A checkbox, empty or holding a "✓", so a pick doesn't rely on color.
+          const box = div().size(14).flex_none().flex().items_center().justify_center().rounded(3).border_1()
+            .when(on, b => b.border_color(t.accent).bg(t.accent).text_color(t.accent_foreground).text_size(10.5).font_semibold().child("✓"))
+            .when(!on, b => b.border_color(t.muted));
+          // The mark carries a "!" so the two-step options don't stand out by color alone.
+          const mark = div().size(15).flex_none().flex().items_center().justify_center().rounded_full()
+            .bg(withAlpha(t.ansi3, "33")).text_color(t.ansi3).text_size(11).font_semibold().child("!");
+          // A two-step option takes the warning color and a dashed frame, so the whole button reads differently.
+          const ink = twoStep ? t.ansi3 : color;
+          const fill = on ? withAlpha(ink, twoStep ? "33" : "26") : twoStep ? withAlpha(ink, "14") : t.background;
+          return h_flex().id(`option-${thread.id}-${i}`).gap(6).items_center().px(10).py(4).rounded(7).border_1().text_size(12.5)
+            .when(twoStep, b => b.border_dashed().tooltip("Asks before sending").child(mark))
+            .when(thread.multiple, b => b.child(box))
+            .border_color(thread.multiple && !on ? t.input : ink).bg(fill)
             .when(on, b => b.font_medium())
             .when(this.sending, b => b.opacity(0.5))
-            .when(!this.sending, b => b.cursor_pointer().hover(s => s.bg(withAlpha(color, "26"))))
+            .when(!this.sending, b => b.cursor_pointer().hover(s => s.bg(withAlpha(ink, twoStep && on ? "33" : "26"))))
             .on_click((_e, cx) => thread.multiple ? this.toggleOption(option, cx) : this.pressOption(thread, option, cx))
             .child(label);
         }))))
