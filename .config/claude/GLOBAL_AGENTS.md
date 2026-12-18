@@ -259,30 +259,6 @@ commit は、読み手が差分と message を照らし合わせて確認する�
 - 複数の対応をまとめた commit を返信で示しても、reviewer はどの差分がどの指摘への対応かを特定できない
 - 意図ごとに分かれた履歴は、後から経緯を調べる人や agent が文脈を特定しやすい
 
-## multi-agent orchestration
-
-Orca orchestration は worker を起動して結果を待ち受ける作業にだけ使う。着手前に `orca skills get orchestration` でバージョンが一致した guide を読む。
-
-使う場合:
-
-| ケース | 例 |
-| --- | --- |
-| 並列実行して全完了を待つ | 独立した3件を配り全 worker_done を待つ |
-| 段階依存 (DAG) | 調査 → 設計 → 実装 → 検証で成果物を渡す |
-| 承認を挟む | 設計案の時点で止め、判断してから実装へ進む |
-| 監督が必要な長時間作業 | escalation や question に応答しながら実行する |
-
-使わない場合:
-
-| ケース | 代わりに使うもの |
-| --- | --- |
-| 投げっぱなしの委譲 | orca-cli の handoff |
-| 単発の調査・検索 | 通常の subagent |
-| terminal 起動や worktree 操作のみ | orca-cli |
-| 観点ごとの決定論的な fan-out | Workflow tool |
-
-worker には bypass 系のフラグを付けない。
-
 ## コード編集
 
 ### 実装作業のsubagent委譲（Fable 5のみ）
