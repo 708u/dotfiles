@@ -117,6 +117,10 @@ nix store 経由の二段階 symlink を作成する。
 claude.ai からの同期などツールが書き込む skill は
 `~/.claude/skills` に直接作成され、リポジトリには入らない。
 
+### Claude Code の plugin
+
+`nix/claude-code.nix` には marketplace と plugin が宣言されている。Claude Code 自身が `settings.json` を書き込むため、`make apply` は宣言された `extraKnownMarketplaces` と `enabledPlugins` を `settings.json` にマージし、有効化されているが未インストールの plugin を claude CLI でインストールする。業務で使う plugin は private flake に宣言されている。
+
 ### herdr-app の設定
 
 `.config/herdr-app/` には、herdr-app の個人用 layout、theme、`keys.json` に加え、`make herdr-mods` が `herdr-app/mods/` からビルドした mod が格納される。アプリ自身も `~/.config/herdr-app/` にファイルを書き込むため、`symlinks.nix` がそれぞれをそのディレクトリへリンクしている。
@@ -163,44 +167,6 @@ twig で branch を切り PR を作成する。
   (`initExtra`, `initExtraFirst` は deprecated)
 - `homebrew.nix` の cleanup は無効。記載のない cask は
   自動削除されないため、手動で `brew uninstall` する
-
-## Claude Code プラグイン (手動セットアップ)
-
-`make apply` では反映されない手動手順がある。
-
-```bash
-# gopls 共有 daemon モード
-# 複数セッションで gopls を共有しメモリを節約する
-claude plugin marketplace add \
-  .config/claude/plugins/gopls-remote
-claude plugin install gopls-remote@gopls-remote
-
-# 動いている subagent の数を herdr-app の sidebar に表示する
-claude plugin marketplace add \
-  ./.config/claude/plugins/herdr-subagents
-claude plugin install herdr-subagents@herdr-subagents
-
-# Claude が人に見てほしい URL をブラウザで開く。
-# 708uServer では server.nix の OPEN_URL_SSH_HOST に ssh して開く
-claude plugin marketplace add \
-  ./.config/claude/plugins/open-url
-claude plugin install open-url@open-url
-
-# natural-japanese で承認されていない日本語の書き込みと送信をブロックする
-claude plugin marketplace add \
-  ./.config/claude/plugins/natural-japanese-gate
-claude plugin install natural-japanese-gate@natural-japanese-gate
-
-# Claude が書き込みまたは編集する各ファイルを、ファイルタイプに応じたフォーマッターでフォーマットする。
-claude plugin marketplace add \
-  ./.config/claude/plugins/format-on-edit
-claude plugin install format-on-edit@format-on-edit
-
-# コンテキストが圧縮された後、またはセッションが再開された後は、ボードの更新を続けられるように、focus-board スキルのボードをセッションに渡す。
-claude plugin marketplace add \
-  ./.config/claude/plugins/focus-board
-claude plugin install focus-board@focus-board
-```
 
 ## Codex プラグイン (手動セットアップ)
 

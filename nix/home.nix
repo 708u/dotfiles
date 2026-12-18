@@ -2,6 +2,7 @@
 {
   imports = [
     ./android.nix
+    ./claude-code.nix
     ./packages.nix
     ./git.nix
     ./mise.nix

@@ -1,0 +1,126 @@
+{ config, lib, pkgs, dotfilesDir, ... }:
+let
+  cfg = config.claudeCode;
+  home = config.home.homeDirectory;
+  jq = "${pkgs.jq}/bin/jq";
+  timeout = "${pkgs.coreutils}/bin/timeout";
+
+  # marketplace がこのリポジトリ内のディレクトリにある plugin。各 marketplace はディレクトリと同じ名前で、その plugin だけを含む。
+  localPlugins = {
+    auto-continue = true;
+    cache-keepalive = true;
+    focus-board = true;
+    format-on-edit = true;
+    gopls-remote = true;
+    herdr-subagents = true;
+    natural-japanese-gate = true;
+    open-url = true;
+    review-diff = false;
+    session-rename = true;
+    session-summary = false;
+  };
+
+  declared = pkgs.writeText "claude-code-plugins.json" (builtins.toJSON {
+    extraKnownMarketplaces = lib.mapAttrs (_: source: { inherit source; }) cfg.marketplaces;
+    enabledPlugins = cfg.plugins;
+  });
+  listFile = name: items: pkgs.writeText name (lib.concatMapStrings (item: "${item}\n") items);
+  marketplacesFile = listFile "claude-code-marketplaces.tsv"
+    (lib.mapAttrsToList (name: source: "${name}\t${source.repo or source.path or source.url}") cfg.marketplaces);
+  enabledFile = listFile "claude-code-enabled-plugins" (lib.attrNames (lib.filterAttrs (_: enabled: enabled) cfg.plugins));
+in
+{
+  options.claudeCode = {
+    marketplaces = lib.mkOption {
+      type = with lib.types; attrsOf (attrsOf str);
+      default = { };
+      description = "settings.json の extraKnownMarketplaces に追加する marketplace。それぞれの source オブジェクトとして指定する。";
+    };
+    plugins = lib.mkOption {
+      type = with lib.types; attrsOf bool;
+      default = { };
+      description = "settings.json の enabledPlugins に設定する plugin。まだインストールされていない有効な plugin は、activation 時にインストールされる。";
+    };
+  };
+
+  config = {
+    claudeCode = {
+      marketplaces = {
+        claude-code-plugins = {
+          source = "github";
+          repo = "anthropics/claude-code";
+        };
+        "708u-slack-cli" = {
+          source = "github";
+          repo = "708u/slack-cli";
+        };
+        twig-plugins = {
+          source = "github";
+          repo = "708u/twig";
+        };
+      }
+      // lib.mapAttrs (name: _: {
+        source = "directory";
+        path = "${dotfilesDir}/.config/claude/plugins/${name}";
+      }) localPlugins;
+
+      plugins = {
+        "claude-md-management@claude-plugins-official" = true;
+        "context7@claude-plugins-official" = true;
+        "explanatory-output-style@claude-plugins-official" = true;
+        "frontend-design@claude-plugins-official" = true;
+        "github@claude-plugins-official" = true;
+        # 代わりに gopls-remote が 1 つの gopls daemon を session 間で共有する。
+        "gopls-lsp@claude-plugins-official" = false;
+        "plugin-dev@claude-plugins-official" = true;
+        "skill-creator@claude-plugins-official" = true;
+        "swift-lsp@claude-plugins-official" = true;
+        "typescript-lsp@claude-plugins-official" = true;
+        "hookify@claude-code-plugins" = false;
+        "security-guidance@claude-code-plugins" = true;
+        "slack-cli@708u-slack-cli" = true;
+        "twig@twig-plugins" = true;
+        "twig-worktree-hooks@twig-plugins" = true;
+      }
+      // lib.mapAttrs' (name: enabled: lib.nameValuePair "${name}@${name}" enabled) localPlugins;
+    };
+
+    # Claude Code 自身が settings.json を書き込むため、ファイルをリンクせずに、宣言したキーをマージする。有効でまだインストールされていない plugin は、claude CLI でインストールする。
+    home.activation.claudeCodePlugins = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
+      claudeDir=${home}/.claude
+      settings=$claudeDir/settings.json
+      pluginsDir=$claudeDir/plugins
+      claude=${home}/.local/bin/claude
+
+      if [[ -f $settings ]]; then
+        merged=$(mktemp)
+        if ${jq} --slurpfile declared ${declared} '. * $declared[0]' "$settings" > "$merged"; then
+          cmp -s "$merged" "$settings" || run cp "$merged" "$settings"
+        else
+          warnEcho "Claude Code: could not merge the declared plugins into $settings"
+        fi
+        rm -f "$merged"
+      else
+        run install -D -m 600 ${declared} "$settings"
+      fi
+
+      installed=$(${jq} -r '.plugins // {} | to_entries[] | select(any(.value[]; .scope == "user")) | .key' "$pluginsDir/installed_plugins.json" 2>/dev/null || true)
+
+      if [[ -x $claude ]]; then
+        known=$(${jq} -r 'keys[]' "$pluginsDir/known_marketplaces.json" 2>/dev/null || true)
+        while IFS=$'\t' read -r name source; do
+          grep -qxF "$name" <<< "$known" && continue
+          run ${timeout} 120 "$claude" plugin marketplace add "$source" < /dev/null \
+            || warnEcho "Claude Code: could not add the marketplace $name"
+        done < ${marketplacesFile}
+        while read -r id; do
+          grep -qxF "$id" <<< "$installed" && continue
+          run ${timeout} 300 "$claude" plugin install "$id" < /dev/null \
+            || warnEcho "Claude Code: could not install $id"
+        done < ${enabledFile}
+      else
+        warnEcho "Claude Code: $claude was not found, so no plugins were installed"
+      fi
+    '';
+  };
+}
