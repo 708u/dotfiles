@@ -15,7 +15,7 @@ import { SAMPLE, SAMPLE_SHOWN, SAMPLE_ANSWERED, SAMPLE_CONFIRM } from "./sample.
 import { livePending, pressOption } from "./choice.js";
 import type { PendingChoice } from "./choice.js";
 import { answeredThread, combineAnswer, replyBody, replyText, sendError } from "./reply.js";
-import { layoutFor } from "./layout.js";
+import { HANDLE_WIDTH, draggedWidth, layoutFor, savedWidth, sidebarWidth } from "./layout.js";
 import type { ReplyTarget, SentReply } from "./reply.js";
 import { chip, visual } from "./visuals.js";
 import type { Figure } from "./visuals.js";
@@ -91,6 +91,10 @@ export default class Focus extends View {
   declare chosen: Set<string>;
   declare pending: PendingChoice | null;
   declare figures: Map<string, "writing" | "ready" | "failed">;
+  // The sidebar width the person dragged to, and the drag in progress (window px where it started).
+  declare sidebarSaved: number | null;
+  declare drag: { fromX: number; start: number; before: number | null } | null;
+  declare handleHover: boolean;
 
   init(_props: Props | undefined, cx: AsyncContext) {
     this.board = null; this.shown = null; this.wanted = null; this.lastText = undefined;
@@ -107,6 +111,7 @@ export default class Focus extends View {
     // A placeholder is fixed when the state is made, so each wording gets its own state.
     this.answerFocused = false; this.answerDraft = ""; this.answerFor = null; this.chosen = new Set(); this.pending = null;
     this.figures = new Map();
+    this.sidebarSaved = savedWidth(localStorage.getItem("sidebar.width")); this.drag = null; this.handleHover = false;
     this.answers = { options: this.answerState("Or type your answer…"), alone: this.answerState("Type your answer…") };
     if (checking()) {
       // Every card but the last open, so a check builds each visual and the Next button.
@@ -359,8 +364,9 @@ export default class Focus extends View {
           .when(th.status === "dropped", el => el.line_through()).child(th.title))
         .when(th.status === "waiting", el => el.child(answered ? chip("Answered", t.working) : chip("Needs you", t.blocked)))
         .when(count > 0, el => el.child(div().id(`thread-unread-${th.id}`).flex_none().text_size(11.5).text_color(t.accent).tooltip(`${count} unread`).child(String(count)))))
-      .when(Boolean(outcome), el => el.child(div().id(`thread-outcome-${th.id}`).pl(21).pb(2).truncate().text_size(11.5).text_color(t.muted)
-        .tooltip(outcome).child(`→ ${outcome}`)));
+      // Wraps rather than cuts off, so more of the outcome shows.
+      .when(Boolean(outcome), el => el.child(div().id(`thread-outcome-${th.id}`).pl(21).pb(2).text_size(11.5).text_color(t.muted)
+        .tooltip(outcome).child(outcome)));
   }
 
   card(c: Card, index: number, last: boolean, thread: Thread, t: Colors, width: number, figure: Figure) {
@@ -533,7 +539,7 @@ export default class Focus extends View {
   // Everything under the "Now" row, arranged for the width. live: false builds a layout without the
   // input states, which can each be shown only once, for a check to try the other arrangement.
   arrangement(board: Board, shown: Thread | null, t: Colors, width: number, figure: Figure, live: boolean) {
-    const layout = layoutFor(width);
+    const layout = layoutFor(width, this.sidebarSaved);
     const banner = shown ? this.banner(shown, t, live) : null;
     const composer = live && shown && this.canReply() ? this.composer(shown, t) : null;
     const body = layout.kind === "side" ? layout.body : width;
@@ -544,11 +550,47 @@ export default class Focus extends View {
       .when(content, el => el.child(this.cardsArea(board, shown, t, body, figure, { overview: true, banner: Boolean(banner), live })))
       .when(Boolean(composer), el => el.child(composer));
     if (layout.kind === "side") {
+      const lit = Boolean(this.drag) || this.handleHover;
       return h_flex().flex_1().min_h(0).items_stretch()
+        // Once a drag starts it follows the pointer anywhere in the window, until the button is let go.
+        .when(live, el => el
+          .on_window_mouse_move((e, cx) => {
+            const drag = this.drag;
+            if (!drag) return;
+            // Released outside the window: the drag is cancelled.
+            if (e.pressed_button !== "left") {
+              this.sidebarSaved = drag.before;
+              this.drag = null;
+            } else {
+              this.sidebarSaved = sidebarWidth(draggedWidth(drag.start, drag.fromX, e.position.x, (settings().zoom as number) || 1), width);
+            }
+            cx.notify();
+          })
+          .on_window_mouse_up("left", (_e, cx) => {
+            if (!this.drag) return;
+            this.drag = null;
+            if (this.sidebarSaved !== null && !checking()) localStorage.setItem("sidebar.width", String(this.sidebarSaved));
+            cx.notify();
+          }))
         // The sidebar scrolls as a whole, so the resolved topics need no scrolling area of their own.
         .child(v_flex().id("focus-sidebar").w(layout.sidebar).flex_none().min_h(0).overflow_y_scrollbar()
           .when(board.threads.length > 0, el => el.child(this.threads(board, shown, t, false, false))))
-        .child(column.border_l(1).border_color(t.border));
+        .child(h_flex().id("sidebar-handle").w(HANDLE_WIDTH).flex_none().justify_center().items_stretch().cursor_col_resize()
+          .tooltip("Drag to resize · double-click to reset")
+          .on_hover((over, cx) => { this.handleHover = over; cx.notify(); })
+          .on_mouse_down("left", (e, cx) => {
+            cx.stop_propagation();
+            if (e.click_count >= 2) {
+              this.drag = null;
+              this.sidebarSaved = null;
+              if (!checking()) localStorage.removeItem("sidebar.width");
+            } else {
+              this.drag = { fromX: e.position.x, start: layout.sidebar, before: this.sidebarSaved };
+            }
+            cx.notify();
+          })
+          .child(div().w(1).bg(lit ? t.accent : t.border)))
+        .child(column);
     }
     return v_flex().flex_1().min_h(0)
       .when(board.threads.length > 0, el => el.child(this.threads(board, shown, t, true, true)))
