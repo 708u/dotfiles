@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { answeredThread, combineAnswer, replyBody, replyText, sendError } from "./reply.js";
+import { answeredThread, combineAnswer, latestSent, replyBody, replyText, sendError, sentFromShared } from "./reply.js";
 
 describe("replyText", () => {
   test("prefixes the thread, and the card when there is one", () => {
@@ -63,6 +63,37 @@ describe("answeredThread", () => {
     expect(answeredThread({ thread: "gone", body: "x", rev: 5 }, board)).toBeNull();
     expect(answeredThread(null, board)).toBeNull();
     expect(answeredThread({ thread: "a", body: "x", rev: 5 }, null)).toBeNull();
+  });
+});
+
+describe("sentFromShared", () => {
+  const value = { board: "b1", thread: "pub", body: "作る", rev: 5, at: 100 };
+
+  test("counts for the same board at the same revision", () => {
+    expect(sentFromShared(value, "b1", 5)).toEqual({ thread: "pub", body: "作る", rev: 5, at: 100 });
+  });
+
+  test("does nothing for another board, another revision or a broken value", () => {
+    expect(sentFromShared(value, "b2", 5)).toBeNull();
+    expect(sentFromShared(value, "b1", 6)).toBeNull();
+    expect(sentFromShared(value, null, 5)).toBeNull();
+    expect(sentFromShared({ ...value, thread: "Bad id" }, "b1", 5)).toBeNull();
+    expect(sentFromShared({ ...value, body: 3 }, "b1", 5)).toBeNull();
+    expect(sentFromShared(null, "b1", 5)).toBeNull();
+    expect(sentFromShared("x", "b1", 5)).toBeNull();
+  });
+});
+
+describe("latestSent", () => {
+  const own = { thread: "a", body: "x", rev: 5, at: 100 };
+  const popup = { thread: "b", body: "y", rev: 5, at: 200 };
+
+  test("takes whichever was sent last", () => {
+    expect(latestSent(own, popup)).toBe(popup);
+    expect(latestSent({ ...own, at: 300 }, popup).thread).toBe("a");
+    expect(latestSent(own, null)).toBe(own);
+    expect(latestSent(null, popup)).toBe(popup);
+    expect(latestSent(null, null)).toBeNull();
   });
 });
 
