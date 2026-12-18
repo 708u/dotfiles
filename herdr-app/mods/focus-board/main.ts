@@ -388,16 +388,16 @@ export default class Focus extends View {
     if (!look || !thread.outcome) return null;
     // Answered here, before Claude has written to the board: no second answer is offered meanwhile.
     if (thread.id === this.answered) {
-      return v_flex().p(10).gap(3).flex_none().rounded(8).border_1().border_color(t.working).bg(withAlpha(t.working, "14"))
+      return v_flex().p(10).gap(3).flex_none().rounded(8).border_1().border_color(t.working).bg(t.raised)
         .child(div().text_size(10.5).font_semibold().text_color(t.working).child("Answered · waiting for Claude"))
         .child(div().text_size(13).child(thread.outcome))
         .child(div().pt(2).text_size(12.5).text_color(t.muted).child(`You: ${this.sent.body}`));
     }
     const [label, color] = look;
-    return v_flex().p(10).gap(3).flex_none().rounded(8).border_1().border_color(color).bg(withAlpha(color, "14"))
-      .child(h_flex().gap(6).items_center()
-        .child(div().text_size(10.5).font_semibold().text_color(color).child(label))
-        .when(thread.status === "waiting" && thread.multiple, el => el.child(chip("Multiple", t.muted))))
+    // A neutral background keeps the options and the answer field from sinking into the status color,
+    // which stays on the frame and the label.
+    return v_flex().p(10).gap(3).flex_none().rounded(8).border_1().border_color(color).bg(t.raised)
+      .child(div().text_size(10.5).font_semibold().text_color(color).child(label))
       .child(div().text_size(13).child(thread.outcome))
       .when(thread.status === "waiting" && thread.options.length > 0 && this.canReply(), el => el.child(h_flex().flex_wrap().gap(6).pt(4)
         .children(thread.options.map((option, i) => {
@@ -413,15 +413,15 @@ export default class Focus extends View {
           const mark = div().size(15).flex_none().flex().items_center().justify_center().rounded_full()
             .bg(withAlpha(t.ansi3, "33")).text_color(t.ansi3).text_size(11).font_semibold().child("!");
           // A two-step option takes the warning color and a dashed frame, so the whole button reads differently.
-          const ink = twoStep ? t.ansi3 : color;
-          const fill = on ? withAlpha(ink, twoStep ? "33" : "26") : twoStep ? withAlpha(ink, "14") : t.background;
+          const fill = twoStep ? withAlpha(t.ansi3, on ? "33" : "14") : on ? t.selected : t.background;
+          const hover = twoStep ? withAlpha(t.ansi3, on ? "33" : "26") : t.hover;
           return h_flex().id(`option-${thread.id}-${i}`).gap(6).items_center().px(10).py(4).rounded(7).border_1().text_size(12.5)
             .when(twoStep, b => b.border_dashed().tooltip("Asks before sending").child(mark))
             .when(thread.multiple, b => b.child(box))
-            .border_color(thread.multiple && !on ? t.input : ink).bg(fill)
+            .border_color(twoStep ? t.ansi3 : t.input).bg(fill)
             .when(on, b => b.font_medium())
             .when(this.sending, b => b.opacity(0.5))
-            .when(!this.sending, b => b.cursor_pointer().hover(s => s.bg(withAlpha(ink, twoStep && on ? "33" : "26"))))
+            .when(!this.sending, b => b.cursor_pointer().hover(s => s.bg(hover)))
             .on_click((_e, cx) => thread.multiple ? this.toggleOption(option, cx) : this.pressOption(thread, option, cx))
             .child(label);
         }))))
