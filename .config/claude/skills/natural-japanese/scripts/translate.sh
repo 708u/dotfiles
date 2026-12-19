@@ -25,7 +25,7 @@ fi
 INPUT="$1"
 OUTPUT="$2"
 STYLE="$3"
-MODEL="${NATURALIZE_MODEL:-gemini-4-hydrogen}"
+MODEL="${NATURALIZE_MODEL:-gemini-helium}"
 STORE="${NATURAL_JAPANESE_STORE:-$HOME/.cache/natural-japanese}"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -60,7 +60,7 @@ jq -n -c \
   '{
     systemInstruction: {parts: [{text: ($s + "\n<style_guide>\n" + $g + "\n</style_guide>")}]},
     contents: [{role: "user", parts: [{text: ("<document>\n" + $d + "\n</document>\n\n上の英語の文章を日本語に翻訳してください。段落として書く文の文体は「" + $style + "」にしてください。")}]}],
-    generationConfig: {thinkingConfig: {thinkingLevel: "low"}}
+    generationConfig: {thinkingConfig: {thinkingLevel: "medium"}}
   }' >"$WORK/request.json"
 
 HTTP_CODE="$(curl -sS --max-time 120 \
