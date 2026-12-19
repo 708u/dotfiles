@@ -20,7 +20,8 @@ export interface SvgVisual { type: "svg"; source: string }
 export type Visual = FlowVisual | CompareVisual | ChangeVisual | ListVisual | TermsVisual | CodeVisual | TableVisual | MarkdownVisual | SvgVisual;
 
 export interface Card { id: number | null; role: Role; title: string; note: string | null; visual: Visual | null }
-export interface Thread { id: string; title: string; status: Status; outcome: string | null; options: string[]; multiple: boolean; confirm: string[]; cards: Card[] }
+// recommended: the option the session suggests, which the panel sets apart from the others.
+export interface Thread { id: string; title: string; status: Status; outcome: string | null; options: string[]; multiple: boolean; confirm: string[]; recommended: string | null; cards: Card[] }
 export interface Overview { text: string; visuals: Visual[] }
 export interface Board { title: string; rev: number; overview: Overview | null; threads: Thread[] }
 
@@ -128,7 +129,8 @@ export function normalizeBoard(value: unknown): Board | null {
     const options = status === "waiting" ? texts(raw.options).filter(o => !CONTROL.test(o)) : [];
     const multiple = options.length > 0 && raw.multiple === true;
     const confirm = texts(raw.confirm).filter(c => options.includes(c));
-    return [{ id, title, status, outcome: text(raw.outcome), options, multiple, confirm, cards: objects(raw.cards).map(normalizeCard).filter(Boolean) }];
+    const recommended = typeof raw.recommended === "string" && options.includes(raw.recommended) ? raw.recommended : null;
+    return [{ id, title, status, outcome: text(raw.outcome), options, multiple, confirm, recommended, cards: objects(raw.cards).map(normalizeCard).filter(Boolean) }];
   });
   // An older board has one visual instead of a list.
   const o = value.overview;

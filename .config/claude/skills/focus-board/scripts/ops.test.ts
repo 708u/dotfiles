@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { applyOps, emptyBoard, fromJSON, nextRev, summary, width } from "./ops";
+import { applyOps, emptyBoard, fromJSON, nextRev, parseLinks, shown, summary, webUrl, width } from "./ops";
 import type { Board } from "./ops";
 
 const run = (ops: unknown, board: Board = emptyBoard()) => applyOps(board, ops);
@@ -64,13 +64,13 @@ describe("threads", () => {
 
 describe("options", () => {
   test("wait stores options and the summary shows them", () => {
-    const board = ok([{ op: "wait", id: "a", ask: "どちら?", options: ["A にする", "B にする"] }], base());
+    const board = ok([{ op: "wait", id: "a", ask: "どちら?", options: [{ label: "A にする", recommended: true }, "B にする"] }], base());
     expect(board.threads[0].options).toEqual(["A にする", "B にする"]);
-    expect(summary(board, false)).toContain("waiting a  A  → どちら?  (cards 0)\n  options: A にする | B にする");
+    expect(summary(board, false)).toContain("waiting a  A  → どちら?  (cards 0)\n  options: A にする (recommended) | B にする");
   });
 
   test("other status changes and a wait without options clear them", () => {
-    const waiting = () => ok([{ op: "wait", id: "a", ask: "?", options: ["x", "y"] }], base());
+    const waiting = () => ok([{ op: "wait", id: "a", ask: "?", options: [{ label: "x", recommended: true }, "y"] }], base());
     expect(ok([{ op: "wait", id: "a", ask: "?" }], waiting()).threads[0].options).toEqual([]);
     for (const op of [{ op: "focus", id: "a" }, { op: "resolve", id: "a", outcome: "x" }, { op: "drop", id: "a", reason: "x" }, { op: "reopen", id: "a" }]) {
       expect(ok([op], waiting()).threads[0].options).toEqual([]);
@@ -79,11 +79,12 @@ describe("options", () => {
 
   test("checks count, width, newlines and duplicates", () => {
     const wait = (options: unknown) => run([{ op: "wait", id: "a", ask: "?", options }], base()).errors;
-    expect(wait(["x"])).toEqual(["ops[0] wait.options: 個数 1 が下限 2 を下回っています"]);
-    expect(wait(["a", "b", "c", "d", "e"])).toEqual(["ops[0] wait.options: 個数 5 が上限 4 を超えています"]);
-    expect(wait(["x", "あ".repeat(17)])).toEqual(["ops[0] wait.options[1]: 幅 34 が上限 32 を超えています (全角 16 文字まで)"]);
-    expect(wait(["x", "a\nb"])).toEqual(["ops[0] wait.options[1]: 改行を含められません"]);
-    expect(wait(["x", "x"])).toEqual(['ops[0] wait.options[1]: "x" が重複しています']);
+    const x = { label: "x", recommended: true };
+    expect(wait([x])).toEqual(["ops[0] wait.options: 個数 1 が下限 2 を下回っています"]);
+    expect(wait([x, "b", "c", "d", "e"])).toEqual(["ops[0] wait.options: 個数 5 が上限 4 を超えています"]);
+    expect(wait([x, "あ".repeat(25)])).toEqual(["ops[0] wait.options[1]: 幅 50 が上限 48 を超えています (全角 24 文字まで)"]);
+    expect(wait([x, "a\nb"])).toEqual(["ops[0] wait.options[1]: 改行を含められません"]);
+    expect(wait([x, "x"])).toEqual(['ops[0] wait.options[1]: "x" が重複しています']);
     expect(wait("x")).toEqual(["ops[0] wait.options: 配列で指定してください"]);
   });
 
@@ -98,7 +99,7 @@ describe("control characters", () => {
     const errors = run([
       { op: "board", title: "a\x1bb" },
       { op: "card", thread: "a", role: "fact", title: "t\x07", note: "n\x9b" },
-      { op: "wait", id: "b", ask: "?", options: ["x", "y\x1b"] },
+      { op: "wait", id: "b", ask: "?", options: [{ label: "x", recommended: true }, "y\x1b"] },
     ], base()).errors;
     expect(errors).toEqual([
       "ops[0] board.title: 制御文字 U+001B を含められません",
@@ -150,12 +151,12 @@ describe("overview", () => {
   });
 
   test("checks the text and each visual like a card's", () => {
-    expect(run([{ op: "overview", text: "あ".repeat(101) }], base()).errors).toEqual(["ops[0] overview.text: 幅 202 が上限 200 を超えています (全角 100 文字まで)"]);
+    expect(run([{ op: "overview", text: "あ".repeat(201) }], base()).errors).toEqual(["ops[0] overview.text: 幅 402 が上限 400 を超えています (全角 200 文字まで)"]);
     expect(run([{ op: "overview", text: "a\nb" }], base()).errors).toEqual(["ops[0] overview.text: 改行を含められません"]);
     expect(run([{ op: "overview", text: "a\x1b" }], base()).errors).toEqual(["ops[0] overview.text: 制御文字 U+001B を含められません"]);
     expect(run([{ op: "overview" }], base()).errors).toEqual(["ops[0] overview.text: 必須の項目です"]);
-    expect(run([{ op: "overview", text: "x", visuals: [{ type: "list", items: ["a"] }, null] }], base()).errors).toEqual([
-      "ops[0] overview.visuals[0].items: 個数 1 が下限 2 を下回っています",
+    expect(run([{ op: "overview", text: "x", visuals: [{ type: "list", items: [] }, null] }], base()).errors).toEqual([
+      "ops[0] overview.visuals[0].items: 個数 0 が下限 1 を下回っています",
       "ops[0] overview.visuals[1]: オブジェクトで指定してください",
     ]);
   });
@@ -181,8 +182,8 @@ describe("markdown", () => {
   });
 
   test("limits lines and total width, and refuses control characters", () => {
-    expect(card({ type: "markdown", text: Array.from({ length: 25 }, () => "a").join("\n") })).toEqual(["ops[0] card.visual.text: 個数 25 が上限 24 を超えています"]);
-    expect(card({ type: "markdown", text: `${"あ".repeat(300)}\n${"あ".repeat(301)}` })).toEqual(["ops[0] card.visual.text: 幅 1202 が上限 1200 を超えています (全角 600 文字まで)"]);
+    expect(card({ type: "markdown", text: Array.from({ length: 49 }, () => "a").join("\n") })).toEqual(["ops[0] card.visual.text: 個数 49 が上限 48 を超えています"]);
+    expect(card({ type: "markdown", text: `${"あ".repeat(600)}\n${"あ".repeat(601)}` })).toEqual(["ops[0] card.visual.text: 幅 2402 が上限 2400 を超えています (全角 1200 文字まで)"]);
     expect(card({ type: "markdown", text: "a\tb" })).toEqual(["ops[0] card.visual.text: 制御文字 U+0009 を含められません"]);
     expect(card({ type: "markdown" })).toEqual(["ops[0] card.visual.text: 必須の項目です"]);
   });
@@ -221,9 +222,9 @@ describe("table", () => {
 
   test("checks the number of columns and rows", () => {
     expect(card({ type: "table", columns: ["a"], rows: [["x"]] })).toEqual(["ops[0] card.visual.columns: 個数 1 が下限 2 を下回っています"]);
-    expect(card({ type: "table", columns: ["a", "b", "c", "d", "e"], rows: [["1", "2", "3", "4", "5"]] })).toEqual(["ops[0] card.visual.columns: 個数 5 が上限 4 を超えています"]);
+    expect(card({ type: "table", columns: ["a", "b", "c", "d", "e", "f"], rows: [["1", "2", "3", "4", "5", "6"]] })).toEqual(["ops[0] card.visual.columns: 個数 6 が上限 5 を超えています"]);
     expect(card({ type: "table", columns: ["a", "b"], rows: [] })).toEqual(["ops[0] card.visual.rows: 個数 0 が下限 1 を下回っています"]);
-    expect(card({ type: "table", columns: ["a", "b"], rows: Array.from({ length: 7 }, () => ["1", "2"]) })).toEqual(["ops[0] card.visual.rows: 個数 7 が上限 6 を超えています"]);
+    expect(card({ type: "table", columns: ["a", "b"], rows: Array.from({ length: 13 }, () => ["1", "2"]) })).toEqual(["ops[0] card.visual.rows: 個数 13 が上限 12 を超えています"]);
   });
 
   test("checks that each row has one cell per column", () => {
@@ -234,9 +235,9 @@ describe("table", () => {
   });
 
   test("checks widths, newlines and control characters", () => {
-    expect(card({ type: "table", columns: ["あ".repeat(11), "b"], rows: [["x".repeat(41), "a\nb"]] })).toEqual([
-      "ops[0] card.visual.columns[0]: 幅 22 が上限 20 を超えています (全角 10 文字まで)",
-      "ops[0] card.visual.rows[0][0]: 幅 41 が上限 40 を超えています (全角 20 文字まで)",
+    expect(card({ type: "table", columns: ["あ".repeat(15), "b"], rows: [["x".repeat(81), "a\nb"]] })).toEqual([
+      "ops[0] card.visual.columns[0]: 幅 30 が上限 28 を超えています (全角 14 文字まで)",
+      "ops[0] card.visual.rows[0][0]: 幅 81 が上限 80 を超えています (全角 40 文字まで)",
       "ops[0] card.visual.rows[0][1]: 改行を含められません",
     ]);
     expect(card({ type: "table", columns: ["a", "b"], rows: [["\t", "\x1b"]] })).toEqual([
@@ -251,7 +252,7 @@ describe("multiple", () => {
     const board = ok([{ op: "wait", id: "a", ask: "どれ?", options: ["x", "y"], multiple: true }], base());
     expect(board.threads[0].multiple).toBe(true);
     expect(summary(board, false)).toContain("  options (multiple): x | y");
-    expect(ok([{ op: "wait", id: "a", ask: "?", options: ["x", "y"] }], base()).threads[0].multiple).toBe(false);
+    expect(ok([{ op: "wait", id: "a", ask: "?", options: [{ label: "x", recommended: true }, "y"] }], base()).threads[0].multiple).toBe(false);
   });
 
   test("goes back to false wherever the options are cleared", () => {
@@ -273,35 +274,176 @@ describe("multiple", () => {
 });
 
 describe("confirm", () => {
-  const options = [{ label: "push して PR を作る", confirm: true }, "まだ作らない", { label: "後で", confirm: false }];
+  const options = [{ label: "push して PR を作る", confirm: true }, { label: "まだ作らない", recommended: true }, { label: "後で", confirm: false }];
 
   test("keeps options as labels and lists the ones to confirm", () => {
     const board = ok([{ op: "wait", id: "a", ask: "どうする?", options }], base());
     expect(board.threads[0].options).toEqual(["push して PR を作る", "まだ作らない", "後で"]);
     expect(board.threads[0].confirm).toEqual(["push して PR を作る"]);
-    expect(summary(board, false)).toContain("  options: push して PR を作る (confirm) | まだ作らない | 後で");
+    expect(summary(board, false)).toContain("  options: push して PR を作る (confirm) | まだ作らない (recommended) | 後で");
   });
 
   test("goes back to empty wherever the options are cleared", () => {
     const waiting = () => ok([{ op: "wait", id: "a", ask: "?", options }], base());
-    for (const op of [{ op: "wait", id: "a", ask: "?" }, { op: "wait", id: "a", ask: "?", options: ["x", "y"] }, { op: "focus", id: "a" }, { op: "resolve", id: "a", outcome: "x" }, { op: "drop", id: "a", reason: "x" }, { op: "reopen", id: "a" }]) {
+    for (const op of [{ op: "wait", id: "a", ask: "?" }, { op: "wait", id: "a", ask: "?", options: [{ label: "x", recommended: true }, "y"] }, { op: "focus", id: "a" }, { op: "resolve", id: "a", outcome: "x" }, { op: "drop", id: "a", reason: "x" }, { op: "reopen", id: "a" }]) {
       expect(ok([op], waiting()).threads[0].confirm).toEqual([]);
     }
   });
 
   test("checks a label like a plain option, and confirm as a boolean", () => {
     const wait = (opts: unknown) => run([{ op: "wait", id: "a", ask: "?", options: opts }], base()).errors;
-    expect(wait([{ label: "x", confirm: "yes" }, "y"])).toEqual(["ops[0] wait.options[0].confirm: true か false で指定してください"]);
-    expect(wait([{ label: "x", confirm: true, danger: true }, "y"])).toEqual(["ops[0] wait.options[0].danger: 未知の項目です (使える項目: label, confirm)"]);
-    expect(wait([{ confirm: true }, "y"])).toEqual(["ops[0] wait.options[0].label: 必須の項目です"]);
-    expect(wait([{ label: "x", confirm: true }, "x"])).toEqual(['ops[0] wait.options[1]: "x" が重複しています']);
-    expect(wait([{ label: "あ".repeat(17), confirm: true }, "y"])).toEqual(["ops[0] wait.options[0].label: 幅 34 が上限 32 を超えています (全角 16 文字まで)"]);
-    expect(wait([{ label: "x\x1b", confirm: true }, "y"])).toEqual(["ops[0] wait.options[0].label: 制御文字 U+001B を含められません"]);
+    const y = { label: "y", recommended: true };
+    expect(wait([{ label: "x", confirm: "yes" }, y])).toEqual(["ops[0] wait.options[0].confirm: true か false で指定してください"]);
+    expect(wait([{ label: "x", confirm: true, danger: true }, y])).toEqual(["ops[0] wait.options[0].danger: 未知の項目です (使える項目: label, confirm, recommended)"]);
+    expect(wait([{ confirm: true }, y])).toEqual(["ops[0] wait.options[0].label: 必須の項目です"]);
+    expect(wait([{ label: "x", confirm: true, recommended: true }, "x"])).toEqual(['ops[0] wait.options[1]: "x" が重複しています']);
+    expect(wait([{ label: "あ".repeat(25), confirm: true }, y])).toEqual(["ops[0] wait.options[0].label: 幅 50 が上限 48 を超えています (全角 24 文字まで)"]);
+    expect(wait([{ label: "x\x1b", confirm: true }, y])).toEqual(["ops[0] wait.options[0].label: 制御文字 U+001B を含められません"]);
   });
 
   test("a board written before it existed still loads", () => {
     const old = { version: 1, title: "t", rev: 1, next_card: 1, threads: [{ id: "a", title: "A", status: "waiting", outcome: "?", options: ["x", "y"], cards: [] as unknown[] }] };
     expect(fromJSON(old).threads[0].confirm).toEqual([]);
+  });
+});
+
+describe("recommended", () => {
+  const wait = (options: unknown, extra: object = {}) => run([{ op: "wait", id: "a", ask: "?", options, ...extra }], base());
+  const missing = 'ops[0] wait.options: 推奨する選択肢を 1 つ、{"label":"...","recommended":true} の形式で指定してください (multiple が true のときは省略できます)';
+
+  test("stores the label of the recommended option and marks it in the summary", () => {
+    const board = ok([{ op: "wait", id: "a", ask: "?", options: ["x", { label: "y", recommended: true }, { label: "z", recommended: false }] }], base());
+    expect(board.threads[0].recommended).toBe("y");
+    expect(summary(board, false)).toContain("  options: x | y (recommended) | z");
+  });
+
+  test("combines with confirm in one pair of parentheses", () => {
+    const board = ok([{ op: "wait", id: "a", ask: "?", options: [{ label: "push する", recommended: true, confirm: true }, "まだ"] }], base());
+    expect(board.threads[0].recommended).toBe("push する");
+    expect(board.threads[0].confirm).toEqual(["push する"]);
+    expect(summary(board, false)).toContain("  options: push する (recommended, confirm) | まだ");
+  });
+
+  test("a single choice needs exactly one", () => {
+    expect(wait(["x", "y"]).errors).toEqual([missing]);
+    expect(wait([{ label: "x", recommended: false }, "y"]).errors).toEqual([missing]);
+    expect(wait([{ label: "x", recommended: true }, { label: "y", recommended: true }]).errors).toEqual(["ops[0] wait.options: recommended を true にできる選択肢は 1 つだけです (2 個あります)"]);
+  });
+
+  test("multiple takes none or one, but not two", () => {
+    expect(wait(["x", "y"], { multiple: true }).board.threads[0].recommended).toBeNull();
+    expect(wait([{ label: "x", recommended: true }, "y"], { multiple: true }).board.threads[0].recommended).toBe("x");
+    expect(wait([{ label: "x", recommended: true }, { label: "y", recommended: true }], { multiple: true }).errors).toEqual(["ops[0] wait.options: recommended を true にできる選択肢は 1 つだけです (2 個あります)"]);
+  });
+
+  test("a wait without options needs none", () => {
+    expect(wait(undefined).errors).toEqual([]);
+    expect(wait(undefined).board.threads[0].recommended).toBeNull();
+  });
+
+  test("must be a boolean, and a bad label doesn't also report it missing", () => {
+    expect(wait([{ label: "x", recommended: "yes" }, "y"]).errors).toEqual(["ops[0] wait.options[0].recommended: true か false で指定してください"]);
+    expect(wait([{ label: "x", recommended: "yes" }, { label: "y", recommended: true }]).errors).toEqual(["ops[0] wait.options[0].recommended: true か false で指定してください"]);
+    expect(wait([{ label: "", recommended: true }, "y"]).errors).toEqual(["ops[0] wait.options[0].label: 空にできません"]);
+  });
+
+  test("goes back to null wherever the options are cleared", () => {
+    const waiting = () => ok([{ op: "wait", id: "a", ask: "?", options: [{ label: "x", recommended: true }, "y"] }], base());
+    for (const op of [{ op: "wait", id: "a", ask: "?" }, { op: "wait", id: "a", ask: "?", options: ["x", "y"], multiple: true }, { op: "focus", id: "a" }, { op: "resolve", id: "a", outcome: "x" }, { op: "drop", id: "a", reason: "x" }, { op: "reopen", id: "a" }]) {
+      expect(ok([op], waiting()).threads[0].recommended).toBeNull();
+    }
+    expect(ok([{ op: "thread", id: "c", title: "C" }], base()).threads[2].recommended).toBeNull();
+  });
+
+  test("a board written before it existed still loads", () => {
+    const old = { version: 1, title: "t", rev: 1, next_card: 1, threads: [{ id: "a", title: "A", status: "waiting", outcome: "?", options: ["x", "y"], cards: [] as unknown[] }] };
+    expect(fromJSON(old).threads[0].recommended).toBeNull();
+    const written = ok([{ op: "wait", id: "a", ask: "?", options: [{ label: "x", recommended: true }, "y"] }], base());
+    expect(fromJSON(JSON.parse(JSON.stringify(written)))).toEqual(written);
+  });
+});
+
+describe("links", () => {
+  const pr = "https://github.com/708u/dotfiles/pull/123";
+  const link = (label: string, url: string, bare = false) => ({ kind: "link", label, url, bare });
+  const text = (t: string) => ({ kind: "text", text: t });
+
+  test("parses [label](url) and shows the label alone", () => {
+    expect(parseLinks(`PR は [#123](${pr}) で出した`)).toEqual([text("PR は "), link("#123", pr), text(" で出した")]);
+    expect(shown(`[#123](${pr}) と [設計](https://example.com/doc)`)).toBe("#123 と 設計");
+  });
+
+  test("parses a bare URL, shown as written", () => {
+    expect(parseLinks(`see ${pr}`)).toEqual([text("see "), link(pr, pr, true)]);
+    expect(shown(`see ${pr}`)).toBe(`see ${pr}`);
+    expect(parseLinks("http://localhost:3000/a?b=c#d")).toEqual([link("http://localhost:3000/a?b=c#d", "http://localhost:3000/a?b=c#d", true)]);
+  });
+
+  test("ends a bare URL before Japanese, spaces, <, > and quotes", () => {
+    expect(parseLinks(`${pr}を見る`)).toEqual([link(pr, pr, true), text("を見る")]);
+    expect(parseLinks(`<${pr}>`)).toEqual([text("<"), link(pr, pr, true), text(">")]);
+    expect(parseLinks(`"${pr}" と`)).toEqual([text('"'), link(pr, pr, true), text('" と')]);
+  });
+
+  test("leaves trailing punctuation out of a bare URL", () => {
+    expect(parseLinks(`(${pr}).`)).toEqual([text("("), link(pr, pr, true), text(").")]);
+    for (const tail of [".", ",", ";", ":", "!", "?", ")", "]", "'", "?!", "),"]) {
+      expect(parseLinks(pr + tail)).toEqual([link(pr, pr, true), text(tail)]);
+    }
+  });
+
+  test("keeps a [label](url) with a bad url as a link, and a bare URL without a host as text", () => {
+    expect(parseLinks("[x](ftp://example.com)")).toEqual([link("x", "ftp://example.com")]);
+    expect(parseLinks("https://. と http:///a")).toEqual([text("https://. と http:///a")]);
+    expect(parseLinks("[](https://example.com)")).toEqual([text("[]("), link("https://example.com", "https://example.com", true), text(")")]);
+    expect(shown("[](https://example.com)")).toBe("[](https://example.com)");
+    expect([pr, "http://a.b", "https://example.com:8080/x"].map(webUrl)).toEqual([true, true, true]);
+    expect(["ftp://example.com", "https:example.com", "http:///a", "/pull/1", "example.com", "https://", "javascript:alert(1)", "https://user@evil.example", "HTTPS://example.com"].map(webUrl)).toEqual([false, false, false, false, false, false, false, false, false]);
+    expect(["https://[::1]:8080/", "https://Example.COM/a"].map(webUrl)).toEqual([true, true]);
+  });
+
+  test("counts the width of the label in the fields that take links, and stores the text as written", () => {
+    const cell = `[#123 設計の変更](${pr})`;
+    const board = ok([
+      { op: "overview", text: `[作業の一覧](${pr})`, visuals: [{ type: "table", columns: ["PR", "状態"], rows: [[cell, "review 中"]] }] },
+      { op: "card", thread: "a", role: "fact", title: "x", note: `[note](${pr})`, visual: { type: "list", items: [`[a](${pr})`, "b"] } },
+      { op: "card", thread: "a", role: "fact", title: "y", visual: { type: "terms", items: [{ term: "PR", meaning: `[説明](${pr})` }] } },
+    ], base());
+    expect((board.overview.visuals[0] as { rows: string[][] }).rows[0][0]).toBe(cell);
+    expect(board.threads[0].cards[0].note).toBe(`[note](${pr})`);
+    const compare = { type: "compare", options: [{ name: "A", points: [`[x](${pr})`] }, { name: "B", points: ["y"] }] };
+    expect(run([{ op: "card", thread: "a", role: "fact", title: "x", visual: compare }], base()).errors).toEqual([]);
+    const bare = run([{ op: "card", thread: "a", role: "fact", title: "x", visual: { type: "table", columns: ["a", "b"], rows: [[`${pr}/files/${"a".repeat(40)}`, "x"]] } }], base()).errors;
+    expect(bare).toEqual(["ops[0] card.visual.rows[0][0]: 幅 88 が上限 80 を超えています (全角 40 文字まで)"]);
+    expect(run([{ op: "card", thread: "a", role: "fact", title: "x", note: `[${"あ".repeat(201)}](${pr})` }], base()).errors)
+      .toEqual(["ops[0] card.note: 幅 402 が上限 400 を超えています (全角 200 文字まで)"]);
+  });
+
+  test("refuses a bad or long url and names the field and the link", () => {
+    const note = (n: string) => run([{ op: "card", thread: "a", role: "fact", title: "x", note: n }], base()).errors;
+    expect(note("[設計](ftp://example.com) と [b](/pull/1)")).toEqual([
+      'ops[0] card.note: リンク [設計] の URL "ftp://example.com" は、ホストを持つ http または https の絶対 URL にしてください',
+      'ops[0] card.note: リンク [b] の URL "/pull/1" は、ホストを持つ http または https の絶対 URL にしてください',
+    ]);
+    const long = "https://example.com/" + "a".repeat(481);
+    expect(note(`[長い](${long})`)).toEqual(["ops[0] card.note: リンク [長い] の URL の長さ 501 が上限 500 文字を超えています"]);
+    expect(note(`[ちょうど](${long.slice(0, 500)})`)).toEqual([]);
+    expect(run([{ op: "overview", text: "[x](javascript:alert)" }], base()).errors).toEqual(['ops[0] overview.text: リンク [x] の URL "javascript:alert" は、ホストを持つ http または https の絶対 URL にしてください']);
+  });
+
+  test("leaves the other fields as plain text", () => {
+    const bad = "[x](ftp://example.com)";
+    expect(run([
+      { op: "board", title: bad },
+      { op: "thread", id: "c", title: bad },
+      { op: "card", thread: "a", role: "fact", title: bad, visual: { type: "flow", nodes: [bad, "B"], edges: ["x"] } },
+      { op: "card", thread: "a", role: "fact", title: "x", visual: { type: "code", text: bad } },
+      { op: "wait", id: "b", ask: bad, options: [{ label: bad, recommended: true }, "y"] },
+      { op: "resolve", id: "c", outcome: bad },
+    ], base()).errors).toEqual([]);
+    const title = `[短い](${"https://example.com/" + "a".repeat(100)})`;
+    expect(run([{ op: "card", thread: "a", role: "fact", title }], base()).errors).toEqual([`ops[0] card.title: 幅 ${width(title)} が上限 100 を超えています (全角 50 文字まで)`]);
+    expect(run([{ op: "drop", id: "a", reason: "[x](/y)" }], base()).errors).toEqual([]);
   });
 });
 
@@ -331,27 +473,29 @@ describe("cards", () => {
   });
 
   test("reports width with the limit and the full-width count", () => {
-    const title = "あ".repeat(39);
+    const title = "あ".repeat(51);
     expect(run([{ op: "card", thread: "a", role: "fact", title }], base()).errors)
-      .toEqual(["ops[0] card.title: 幅 78 が上限 72 を超えています (全角 36 文字まで)"]);
+      .toEqual(["ops[0] card.title: 幅 102 が上限 100 を超えています (全角 50 文字まで)"]);
   });
 
   test("reports every violation and changes nothing", () => {
     const before = base();
     const { board, errors } = run([
       { op: "card", thread: "a", role: "fact", title: "ok" },
+      { op: "card", thread: "a", role: "fact", title: "ok" },
+      { op: "card", thread: "a", role: "fact", title: "ok" },
       { op: "card", thread: "zzz", role: "guess", title: "" },
       { op: "card", thread: "a", role: "fact", title: "x", visual: { type: "flow", nodes: ["A"], edges: [] } },
     ], before);
     expect(errors).toEqual([
-      'ops[1] card.thread: thread "zzz" がありません (先に thread 操作で作成してください)',
-      'ops[1] card.role: "guess" は使えません (使える role: fact, idea, decision, question, risk)',
-      "ops[1] card.title: 空にできません",
-      "ops[2] card.visual.nodes: 個数 1 が下限 2 を下回っています",
-      "ops: card が 3 枚あります。1 回の apply で追加できる card は 2 枚までです",
+      'ops[3] card.thread: thread "zzz" がありません (先に thread 操作で作成してください)',
+      'ops[3] card.role: "guess" は使えません (使える role: fact, idea, decision, question, risk)',
+      "ops[3] card.title: 空にできません",
+      "ops[4] card.visual.nodes: 個数 1 が下限 2 を下回っています",
+      "ops: card が 5 枚あります。1 回の apply で追加できる card は 4 枚までです",
     ]);
     expect(before.threads[0].cards).toEqual([]);
-    expect(board.threads[0].cards).toHaveLength(1);
+    expect(board.threads[0].cards).toHaveLength(3);
   });
 
   test("checks visual counts and sizes", () => {
@@ -359,9 +503,10 @@ describe("cards", () => {
     expect(card({ type: "flow", nodes: ["A", "B"], edges: [] })).toEqual(["ops[0] card.visual.edges: 個数 0 が nodes より 1 少ない 1 ではありません"]);
     expect(card({ type: "compare", options: [{ name: "A", points: [] }, { name: "B", points: ["x"] }] }))
       .toEqual(["ops[0] card.visual.options[0].points: 個数 0 が下限 1 を下回っています"]);
-    expect(card({ type: "list", items: ["a", "b", "c", "d", "e"] })).toEqual(["ops[0] card.visual.items: 個数 5 が上限 4 を超えています"]);
-    expect(card({ type: "code", text: "1\n2\n3\n4\n5\n6\n7" })).toEqual(["ops[0] card.visual.text: 個数 7 が上限 6 を超えています"]);
-    expect(card({ type: "code", text: "x".repeat(57) })).toEqual(["ops[0] card.visual.text の 1 行目: 幅 57 が上限 56 を超えています (全角 28 文字まで)"]);
+    expect(card({ type: "list", items: Array.from({ length: 9 }, (_, i) => `${i}`) })).toEqual(["ops[0] card.visual.items: 個数 9 が上限 8 を超えています"]);
+    expect(card({ type: "list", items: ["a"] })).toEqual([]);
+    expect(card({ type: "code", text: Array.from({ length: 17 }, (_, i) => `${i}`).join("\n") })).toEqual(["ops[0] card.visual.text: 個数 17 が上限 16 を超えています"]);
+    expect(card({ type: "code", text: "x".repeat(101) })).toEqual(["ops[0] card.visual.text の 1 行目: 幅 101 が上限 100 を超えています (全角 50 文字まで)"]);
     expect(card({ type: "chart" })[0]).toStartWith('ops[0] card.visual.type: 未知の種類 "chart" です');
   });
 

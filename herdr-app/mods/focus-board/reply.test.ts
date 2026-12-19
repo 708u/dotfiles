@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { answeredThread, combineAnswer, replyBody, replyText, sendError } from "./reply.js";
+import { answeredThread, combineAnswer, composeReply, replyBody, replyText, sendError } from "./reply.js";
 
 describe("replyText", () => {
   test("prefixes the thread, and the card when there is one", () => {
@@ -47,6 +47,28 @@ describe("combineAnswer", () => {
 
   test("goes through replyText's cleaning when sent", () => {
     expect(replyText({ thread: "a", card: null }, combineAnswer(options, new Set(["A"]), "x\x1b\ny"))).toBe("[focus-board thread=a] A / x y");
+  });
+});
+
+describe("composeReply", () => {
+  const multiple = { id: "a", status: "waiting", options: ["x", "y"], multiple: true };
+
+  test("replies to the card picked with what was typed", () => {
+    expect(composeReply(multiple, 3, new Set(["x"]), "about this")).toEqual({ target: { thread: "a", card: 3 }, body: "about this" });
+    expect(composeReply(multiple, 3, new Set(["x"]), " ")).toBeNull();
+  });
+
+  test("joins a multiple-choice question's picks with what was typed", () => {
+    expect(composeReply(multiple, null, new Set(["y", "x"]), "and more")).toEqual({ target: { thread: "a", card: null }, body: "x / y / and more" });
+    expect(composeReply(multiple, null, new Set(["y"]), "")).toEqual({ target: { thread: "a", card: null }, body: "y" });
+    expect(composeReply(multiple, null, new Set(), "")).toBeNull();
+  });
+
+  test("sends what was typed otherwise", () => {
+    const single = { ...multiple, multiple: false };
+    expect(composeReply(single, null, new Set(["x"]), "typed")).toEqual({ target: { thread: "a", card: null }, body: "typed" });
+    expect(composeReply({ ...multiple, status: "done" }, null, new Set(["x"]), "typed")).toEqual({ target: { thread: "a", card: null }, body: "typed" });
+    expect(composeReply(single, null, new Set(), "  ")).toBeNull();
   });
 });
 

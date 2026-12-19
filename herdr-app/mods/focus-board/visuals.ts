@@ -1,10 +1,12 @@
 // The visuals a card can carry. Claude picks a type and fills it; the shape is fixed here.
 import { div, image } from "gpui-kit";
 import type { Color } from "gpui-kit";
-import { v_flex, h_flex, TextView } from "gpui-base";
+import { v_flex, h_flex, TextView, Link } from "gpui-base";
 import type { Visual } from "./state.js";
 import { withAlpha } from "./color.js";
 import { figureSize, viewBox } from "./svg.js";
+import { segments } from "./links.js";
+import { FLOW_EDGE_MAX, compareAcross, flowAcross } from "./layout.js";
 
 export type Colors = Record<string, Color>;
 
@@ -17,9 +19,20 @@ interface Look { t: Colors; width: number; room: number; font: string; key: stri
 export const chip = (label: string, color: Color) => h_flex().h(18).px(6).flex_none().items_center().rounded(5)
   .bg(withAlpha(color, "26")).text_color(color).text_size(10.5).font_semibold().child(label);
 
-const bullet = (marker: string, body: string, t: Colors) => h_flex().gap(6).items_start().text_size(12.5)
+// Text that may hold links. Without one it stays a single element; with links, each piece is an element
+// in a row that wraps, and a link opens in the browser.
+export function rich(text: string, id: string, t: Colors) {
+  const parts = segments(text);
+  if (!parts.some(p => p.url !== undefined)) return div().child(text);
+  return h_flex().flex_wrap().children(parts.map((p, i) => p.url === undefined ? div().child(p.text)
+    // The tooltip goes on a wrapper: a Link has no hover listeners of its own.
+    : div().id(`${id}-link-${i}`).tooltip(p.url)
+      .child(Link.new(`${id}-href-${i}`).href(p.url).text_color(t.accent).underline().cursor_pointer().child(p.text))));
+}
+
+const bullet = (marker: string, body: string, t: Colors, id: string) => h_flex().gap(6).items_start().text_size(12.5)
   .child(div().flex_none().text_color(t.muted).child(marker))
-  .child(div().flex_1().min_w(0).child(body));
+  .child(rich(body, id, t).flex_1().min_w(0));
 
 export function visual(v: Visual, { t, width, room, font, key, figure }: Look) {
   const box = (body: string, border: Color) => div().px(8).py(5).rounded(6).border_1().border_color(border).text_size(12.5).child(body);
@@ -27,19 +40,19 @@ export function visual(v: Visual, { t, width, room, font, key, figure }: Look) {
   switch (v.type) {
     case "flow": {
       const node = (name: string, i: number) => box(name, i === v.highlight ? t.accent : t.border).when(i === v.highlight, el => el.font_semibold());
-      if (width < 520) return v_flex().gap(3).items_start().children(v.nodes.flatMap((name, i) =>
+      if (!flowAcross(width, v.nodes.length, v.edges)) return v_flex().gap(3).items_start().children(v.nodes.flatMap((name, i) =>
         i === 0 ? [node(name, i)] : [connector(`↓ ${v.edges[i - 1]}`.trimEnd()).pl(10), node(name, i)]));
       return h_flex().gap(6).items_center().children(v.nodes.flatMap((name, i) =>
-        i === 0 ? [node(name, i).flex_1().min_w(0)] : [connector(`${v.edges[i - 1]} →`.trimStart()).flex_none(), node(name, i).flex_1().min_w(0)]));
+        i === 0 ? [node(name, i).flex_1().min_w(0)] : [connector(`${v.edges[i - 1]} →`.trimStart()).flex_none().max_w(FLOW_EDGE_MAX), node(name, i).flex_1().min_w(0)]));
     }
     case "compare": {
-      const side = v.options.length === 2 && width >= 320;
-      const options = v.options.map(o => v_flex().gap(3).p(8).rounded(6).border_1().border_color(o.chosen ? t.accent : t.border)
+      const side = compareAcross(width, v.options.length);
+      const options = v.options.map((o, oi) => v_flex().gap(3).p(8).rounded(6).border_1().border_color(o.chosen ? t.accent : t.border)
         .when(side, el => el.flex_1().min_w(0))
         .child(h_flex().gap(6).items_center()
           .child(div().flex_1().min_w(0).text_size(12.5).font_semibold().child(o.name))
           .when(o.chosen, el => el.child(chip("Chosen", t.accent))))
-        .children(o.points.map(p => bullet("•", p, t).text_color(t.muted))));
+        .children(o.points.map((p, pi) => bullet("•", p, t, `${key}-point-${oi}-${pi}`).text_color(t.muted))));
       return (side ? h_flex().items_start() : v_flex()).gap(8).children(options);
     }
     case "change": {
@@ -48,11 +61,11 @@ export function visual(v: Visual, { t, width, room, font, key, figure }: Look) {
       return h_flex().gap(6).items_center().child(before.flex_1().min_w(0)).child(connector("→").flex_none()).child(after.flex_1().min_w(0));
     }
     case "list":
-      return v_flex().gap(3).children(v.items.map((item, i) => bullet(v.ordered ? `${i + 1}.` : "•", item, t)));
+      return v_flex().gap(3).children(v.items.map((item, i) => bullet(v.ordered ? `${i + 1}.` : "•", item, t, `${key}-item-${i}`)));
     case "terms":
-      return v_flex().gap(6).children(v.items.map(({ term, meaning }) => v_flex().gap(1).text_size(12.5)
+      return v_flex().gap(6).children(v.items.map(({ term, meaning }, i) => v_flex().gap(1).text_size(12.5)
         .child(div().font_semibold().child(term))
-        .child(div().text_color(t.muted).child(meaning))));
+        .child(rich(meaning, `${key}-meaning-${i}`, t).text_color(t.muted))));
     case "code":
       // Lines keep their shape and scroll sideways instead of wrapping.
       return v_flex().id(`code-${key}`).p(8).rounded(6).border_1().border_color(t.border).bg(t.raised)
@@ -63,7 +76,9 @@ export function visual(v: Visual, { t, width, room, font, key, figure }: Look) {
         .when(i > 0, el => el.border_t(1).border_color(t.border))
         .when(head, el => el.text_size(11.5).font_semibold().text_color(t.muted))
         .when(!head, el => el.text_size(12.5))
-        .children(cells.map((cell, j) => div().flex_1().min_w(0).when(!head && j === 0, el => el.font_semibold()).child(cell || " ")));
+        // The heading row is labels, not text to follow, so only the rows below read links.
+        .children(cells.map((cell, j) => (head ? div().child(cell || " ") : rich(cell || " ", `${key}-cell-${i}-${j}`, t))
+          .flex_1().min_w(0).when(!head && j === 0, el => el.font_semibold())));
       return v_flex().rounded(6).border_1().border_color(t.border).overflow_hidden()
         .child(row(v.columns, true, 0))
         .children(v.rows.map((cells, i) => row(cells, false, i + 1)));

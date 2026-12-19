@@ -1,22 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { BODY_MIN, HANDLE_WIDTH, SIDEBAR_MIN, SIDE_BY_SIDE, SLOT_SIDE, SLOT_STACKED, draggedWidth, layoutFor, savedWidth, sidebarWidth } from "./layout.js";
+import { COMPARE_MIN, FLOW_ACROSS, HEAD_MIN, compareAcross, flowAcross, headCap, textUnits, BAND_MIN, BELOW_MIN, BODY_MIN, HANDLE_WIDTH, OVERVIEW_GAP, OVERVIEW_SHARE, bandCap, draggedHeight, SIDEBAR_MIN, SIDE_BY_SIDE, draggedWidth, layoutFor, overviewCell, overviewOpen, savedWidth, sidebarWidth } from "./layout.js";
 
 describe("layoutFor", () => {
   test("stacks everything below the side-by-side width", () => {
-    expect(layoutFor(368)).toEqual({ kind: "stacked", slot: SLOT_STACKED });
-    expect(layoutFor(SIDE_BY_SIDE - 1, 300)).toEqual({ kind: "stacked", slot: SLOT_STACKED });
+    expect(layoutFor(368)).toEqual({ kind: "stacked" });
+    expect(layoutFor(SIDE_BY_SIDE - 1, 300)).toEqual({ kind: "stacked" });
   });
 
   test("gives the body what the sidebar and the grip leave", () => {
-    expect(layoutFor(1000)).toEqual({ kind: "side", sidebar: 280, body: 1000 - 280 - HANDLE_WIDTH, slot: SLOT_SIDE });
-    expect(layoutFor(1000, 400)).toEqual({ kind: "side", sidebar: 400, body: 1000 - 400 - HANDLE_WIDTH, slot: SLOT_SIDE });
-  });
-});
-
-describe("slot", () => {
-  test("is shorter side by side, where the options fit on fewer rows", () => {
-    expect(SLOT_SIDE).toBe(140);
-    expect(SLOT_STACKED).toBe(176);
+    expect(layoutFor(1000)).toEqual({ kind: "side", sidebar: 280, body: 1000 - 280 - HANDLE_WIDTH });
+    expect(layoutFor(1000, 400)).toEqual({ kind: "side", sidebar: 400, body: 1000 - 400 - HANDLE_WIDTH });
   });
 });
 
@@ -53,5 +46,96 @@ describe("savedWidth", () => {
     expect(savedWidth("")).toBeNull();
     expect(savedWidth("x")).toBeNull();
     expect(savedWidth("-5")).toBeNull();
+  });
+});
+
+describe("overviewOpen", () => {
+  test("is open side by side and closed when stacked, until the person chooses", () => {
+    expect(overviewOpen(null, "side")).toBe(true);
+    expect(overviewOpen(null, "stacked")).toBe(false);
+  });
+
+  test("follows what was saved", () => {
+    expect(overviewOpen("false", "side")).toBe(false);
+    expect(overviewOpen("true", "stacked")).toBe(true);
+  });
+
+  test("ignores a value that isn't a choice", () => {
+    expect(overviewOpen("x", "side")).toBe(true);
+    expect(overviewOpen("", "stacked")).toBe(false);
+  });
+});
+
+describe("overviewCell", () => {
+  test("shares the row side by side, gaps left out", () => {
+    expect(overviewCell(1000, 3, "side")).toBe((1000 - 2 * OVERVIEW_GAP) / 3);
+    expect(overviewCell(1000, 1, "side")).toBe(1000);
+  });
+
+  test("gives each the whole row when stacked", () => {
+    expect(overviewCell(340, 3, "stacked")).toBe(340);
+  });
+});
+
+describe("bandCap", () => {
+  test("defaults to a share of the panel", () => {
+    expect(bandCap(null, 1000)).toBe(1000 * OVERVIEW_SHARE);
+  });
+
+  test("keeps a dragged height between the minimum and what leaves the topics their room", () => {
+    expect(bandCap(300, 1000)).toBe(300);
+    expect(bandCap(10, 1000)).toBe(BAND_MIN);
+    expect(bandCap(900, 1000)).toBe(1000 - BELOW_MIN);
+  });
+
+  test("still leaves the minimum when the panel is too short for both", () => {
+    expect(bandCap(200, 300)).toBe(BAND_MIN);
+    expect(bandCap(null, 100)).toBe(BAND_MIN);
+  });
+});
+
+describe("draggedHeight", () => {
+  test("moves by the pointer's distance in element px", () => {
+    expect(draggedHeight(200, 500, 560, 1)).toBe(260);
+    expect(draggedHeight(200, 1000, 1120, 2)).toBe(260);
+    expect(draggedHeight(200, 500, 450, 1)).toBe(150);
+  });
+});
+
+describe("headCap", () => {
+  test("takes a share of the panel, never below the minimum", () => {
+    expect(headCap(1000)).toBe(350);
+    expect(headCap(200)).toBe(HEAD_MIN);
+  });
+});
+
+describe("textUnits", () => {
+  test("counts full-width characters as 2", () => {
+    expect(textUnits("abc")).toBe(3);
+    expect(textUnits("書く")).toBe(4);
+    expect(textUnits("PR を作る")).toBe(9);
+  });
+});
+
+describe("flowAcross", () => {
+  test("lies a short flow across from the usual width", () => {
+    expect(flowAcross(FLOW_ACROSS, 3, ["書く", "読む"])).toBe(true);
+    expect(flowAcross(FLOW_ACROSS - 1, 3, ["書く", "読む"])).toBe(false);
+  });
+
+  test("needs more width for more nodes and longer connectors", () => {
+    const edges = Array(6).fill("変換して渡す処理");
+    expect(flowAcross(800, 7, edges)).toBe(false);
+    expect(flowAcross(1240, 7, edges)).toBe(true);
+    expect(flowAcross(700, 7, Array(6).fill(""))).toBe(true);
+  });
+});
+
+describe("compareAcross", () => {
+  test("puts options side by side only when each keeps its width", () => {
+    expect(compareAcross(2 * COMPARE_MIN, 2)).toBe(true);
+    expect(compareAcross(2 * COMPARE_MIN - 1, 2)).toBe(false);
+    expect(compareAcross(600, 4)).toBe(false);
+    expect(compareAcross(640, 4)).toBe(true);
   });
 });

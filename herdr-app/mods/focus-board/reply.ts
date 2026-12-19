@@ -26,6 +26,18 @@ export function replyBody(body: string): string {
   return body.replace(/\s*[\r\n\t]+\s*/g, " ").replace(new RegExp(CONTROL.source, "g"), "").trim();
 }
 
+// What the composer sends: a reply to the card picked, else an answer that joins the picks of a
+// multiple-choice question with what was typed, else what was typed. Null when there is nothing to send.
+export function composeReply(
+  thread: { id: string; status: string; options: string[]; multiple: boolean },
+  card: number | null,
+  chosen: ReadonlySet<string>,
+  typed: string,
+): { target: ReplyTarget; body: string } | null {
+  const body = card === null && thread.status === "waiting" && thread.multiple ? combineAnswer(thread.options, chosen, typed) : typed.trim() ? typed : null;
+  return body === null ? null : { target: { thread: thread.id, card }, body };
+}
+
 export interface SentReply { thread: string; body: string; rev: number }
 
 // The waiting question the person has answered and Claude hasn't taken up yet: the board is still at

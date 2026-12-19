@@ -5,29 +5,34 @@ import type { Props } from "gpui-shell";
 import { v_flex, h_flex, ScrollHandle, InputState, Input } from "gpui-base";
 import { spaces, panes, terminals, focused, agents, readTextFile, hc, theme, settings, window, props, checking, appHome } from "herdr";
 import * as fs from "fs/promises";
-import { parseBoard, unresolved, resolved, current, progress } from "./state.js";
+import { parseBoard, unresolved, resolved, progress } from "./state.js";
 import type { Board, Card, Overview, Role, Status, Thread } from "./state.js";
-import { sync, syncAll, next, unread, cleanReveals } from "./reveal.js";
-import type { Reveals } from "./reveal.js";
+import { cleanSeenCounts, keepSeen, scrollTarget, unseen } from "./seen.js";
+import type { Seen } from "./seen.js";
 import { pickSource, sourceKey, boardKey, agentStatus } from "./source.js";
 import type { Source } from "./source.js";
 import { SAMPLE, SAMPLE_SHOWN, SAMPLE_ANSWERED, SAMPLE_CONFIRM } from "./sample.js";
 import { livePending, pressOption } from "./choice.js";
 import type { PendingChoice } from "./choice.js";
-import { answeredThread, combineAnswer, replyBody, replyText, sendError } from "./reply.js";
-import { HANDLE_WIDTH, SLOT_STACKED, draggedWidth, layoutFor, savedWidth, sidebarWidth } from "./layout.js";
+import { answeredThread, composeReply, replyBody, replyText, sendError } from "./reply.js";
+import { HANDLE_WIDTH, OVERVIEW_GAP, bandCap, headCap, draggedHeight, draggedWidth, layoutFor, overviewCell, overviewOpen, savedWidth, sidebarWidth } from "./layout.js";
+import type { Layout } from "./layout.js";
+import { cleanSeen, livePick, overviewKey, overviewUpdated, pickThread, shownThread } from "./selection.js";
 import type { ReplyTarget, SentReply } from "./reply.js";
-import { chip, visual } from "./visuals.js";
+import { chip, rich, visual } from "./visuals.js";
 import type { Figure } from "./visuals.js";
 import { staleFigures, svgHash, themeSvg } from "./svg.js";
 import { withAlpha } from "./color.js";
 import type { Colors } from "./visuals.js";
 
 const DEFAULT_WIDTH = 368;
+const DEFAULT_HEIGHT = 640;
+// The overview band's row with its label and chevron.
+const BAND_ROW = 30;
 const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 const KEPT_BOARDS = 40;
-// The answer row and the confirm row that takes its place share this height.
-const ANSWER_ROW = 32;
+// The confirm row keeps its height before an option is picked, so the question doesn't grow when one is.
+const CONFIRM_ROW = 32;
 // image() reads files under the app's home, so figures are written there.
 const FIGURES = "data/focus-board";
 const KEPT_FIGURES = 60;
@@ -35,7 +40,9 @@ const KEPT_FIGURES = 60;
 const ROLE_NAMES: Record<Role, string> = { fact: "Fact", idea: "Idea", decision: "Decision", question: "Question", risk: "Risk" };
 const roleColor = (role: Role, t: Colors) => ({ fact: t.muted, idea: t.accent, decision: t.done, question: t.blocked, risk: t.ansi1 })[role];
 
-interface StoredReveals { at: number; threads: Reveals }
+// overview: the key of the overview as it was when the person last saw it open.
+// cards: each topic's card count when it was last shown.
+interface StoredReveals { at: number; cards?: Seen; overview?: string }
 
 // Figure hash -> when a copy last drew it, so the cleanup keeps the ones still in use.
 function usedFigures(): Record<string, number> {
@@ -72,11 +79,21 @@ export default class Focus extends View {
   declare lastText: string | null | undefined;
   declare reading: boolean;
   declare error: string | null;
-  declare reveals: Reveals;
+  declare seen: Seen;
   declare picked: string | null;
-  declare lastShown: { thread: string; revealed: number } | null;
+  declare overviewSeen: string | null;
+  // What the person chose for the overview band in each arrangement, as saved.
+  declare overviewSaved: Record<Layout["kind"], string | null>;
+  // The band height the person dragged to in each arrangement, the drag in progress (window px where it
+  // started), and the band's drawn height in window px, where a drag starts from.
+  declare bandSaved: Record<Layout["kind"], number | null>;
+  declare bandDrag: { kind: Layout["kind"]; fromY: number; start: number; before: number | null } | null;
+  declare bandDrawn: number | null;
+  declare bandHover: boolean;
+  declare lastShown: { thread: string; count: number } | null;
   declare resolvedOpen: boolean;
   declare width: number | null;
+  declare height: number | null;
   declare scroll: ScrollHandle;
   declare source: Source | null;
   declare input: InputState;
@@ -87,9 +104,6 @@ export default class Focus extends View {
   declare sent: SentReply | null;
   declare answered: string | null;
   declare sendFailure: string | null;
-  declare answers: { options: InputState; alone: InputState };
-  declare answerFocused: boolean;
-  declare answerDraft: string;
   declare answerFor: string | null;
   declare chosen: Set<string>;
   declare pending: PendingChoice | null;
@@ -101,7 +115,10 @@ export default class Focus extends View {
 
   init(_props: Props | undefined, cx: AsyncContext) {
     this.board = null; this.shown = null; this.wanted = null; this.lastText = undefined;
-    this.reading = false; this.error = null; this.reveals = {}; this.picked = null; this.lastShown = null; this.width = null;
+    this.reading = false; this.error = null; this.seen = {}; this.picked = null; this.overviewSeen = null; this.lastShown = null; this.width = null; this.height = null;
+    this.overviewSaved = { side: localStorage.getItem("overview.open.side"), stacked: localStorage.getItem("overview.open.stacked") };
+    this.bandSaved = { side: savedWidth(localStorage.getItem("overview.height.side")), stacked: savedWidth(localStorage.getItem("overview.height.stacked")) };
+    this.bandDrag = null; this.bandDrawn = null; this.bandHover = false;
     this.scroll = ScrollHandle.new();
     this.resolvedOpen = localStorage.getItem("resolved.open") === "true";
     this.source = null; this.inputFocused = false; this.draft = ""; this.replyTo = null;
@@ -111,15 +128,12 @@ export default class Focus extends View {
     this.input.on("submit", (_e, cx) => this.submitDraft(cx));
     this.input.on("focus", (_e, cx) => { this.inputFocused = true; cx.notify(); });
     this.input.on("blur", (_e, cx) => { this.inputFocused = false; cx.notify(); });
-    // A placeholder is fixed when the state is made, so each wording gets its own state.
-    this.answerFocused = false; this.answerDraft = ""; this.answerFor = null; this.chosen = new Set(); this.pending = null;
+    this.answerFor = null; this.chosen = new Set(); this.pending = null;
     this.figures = new Map();
     this.sidebarSaved = savedWidth(localStorage.getItem("sidebar.width")); this.drag = null; this.handleHover = false;
-    this.answers = { options: this.answerState("Or type your answer…"), alone: this.answerState("Type your answer…") };
     if (checking()) {
-      // Every card but the last open, so a check builds each visual and the Next button.
+      // Nothing seen, so a check builds the unread counts in the list.
       this.board = SAMPLE;
-      this.reveals = Object.fromEntries(SAMPLE.threads.map(th => [th.id, { revealed: Math.max(0, th.cards.length - 1), known: th.cards.length }]));
       this.picked = SAMPLE_SHOWN;
       const card = SAMPLE.threads.find(th => th.id === SAMPLE_SHOWN).cards[0];
       this.replyTo = { thread: SAMPLE_SHOWN, card: card.id, title: card.title };
@@ -177,49 +191,17 @@ export default class Focus extends View {
     return null;
   }
 
-  answerState(placeholder: string) {
-    const state = InputState.new({ placeholder });
-    state.on("change", (_e, cx) => { this.answerDraft = state.value(); this.sendFailure = null; cx.notify(); });
-    state.on("submit", (_e, cx) => this.submitAnswer(cx));
-    state.on("focus", (_e, cx) => { this.answerFocused = true; cx.notify(); });
-    state.on("blur", (_e, cx) => { this.answerFocused = false; cx.notify(); });
-    return state;
-  }
-
   async close() {
     this.input.release();
-    this.answers.options.release();
-    this.answers.alone.release();
   }
 
-  answerInput(thread: Thread) {
-    return thread.options.length ? this.answers.options : this.answers.alone;
-  }
-
-  // An answer belongs to the question it was typed for, so it goes when that question stops waiting.
+  // Picks belong to the question they were made for, so they go when that question stops waiting.
   syncAnswer(thread: Thread | null) {
     const waiting = thread?.status === "waiting" ? thread.id : null;
     if (waiting === this.answerFor) return;
     this.answerFor = waiting;
     this.chosen = new Set();
     this.pending = null;
-    if (!this.answerDraft) return;
-    this.answers.options.set_value("");
-    this.answers.alone.set_value("");
-    this.answerDraft = "";
-  }
-
-  submitAnswer(cx: Context) {
-    const thread = this.shownThread();
-    if (thread?.status !== "waiting") return;
-    const state = this.answerInput(thread);
-    const body = thread.multiple ? combineAnswer(thread.options, this.chosen, state.value()) : state.value();
-    if (body === null) return;
-    this.send({ thread: thread.id, card: null }, body, cx, () => {
-      state.set_value("");
-      this.answerDraft = "";
-      this.chosen = new Set();
-    });
   }
 
   pressOption(thread: Thread, option: string, cx: Context) {
@@ -252,7 +234,9 @@ export default class Focus extends View {
     if (board !== this.shown) {
       this.shown = board; this.board = null; this.error = null; this.wanted = null; this.lastText = undefined;
       this.picked = null; this.lastShown = null; this.replyTo = null; this.sent = null; this.sendFailure = null;
-      this.reveals = board ? cleanReveals(storedReveals()[board]?.threads) : {};
+      const stored = board ? storedReveals()[board] : undefined;
+      this.seen = cleanSeenCounts(stored?.cards);
+      this.overviewSeen = cleanSeen(stored?.overview);
     }
     if (!source || this.reading || window()?.visible === false) return;
     // A layout-named file has no label to announce a write, and a failed read is tried again.
@@ -275,7 +259,7 @@ export default class Focus extends View {
         this.board = next;
         this.error = null;
         if (this.sent && this.sent.rev !== next.rev) this.sent = null;
-        this.saveReveals(syncAll(this.reveals, next.threads));
+        this.saveSeen(keepSeen(this.seen, next.threads));
       } catch (e) {
         if (board === this.shown) this.error = String(e);
       } finally {
@@ -285,24 +269,30 @@ export default class Focus extends View {
     });
   }
 
-  saveReveals(reveals: Reveals) {
-    this.reveals = reveals;
+  saveSeen(seen: Seen) {
+    this.seen = seen;
     if (checking() || !this.shown) return;
-    const all = { ...storedReveals(), [this.shown]: { at: Date.now(), threads: reveals } };
+    const entry: StoredReveals = { at: Date.now(), cards: seen, overview: this.overviewSeen ?? undefined };
+    const all = { ...storedReveals(), [this.shown]: entry };
     const kept = Object.entries(all).sort(([, a], [, b]) => (b?.at ?? 0) - (a?.at ?? 0)).slice(0, KEPT_BOARDS);
     localStorage.setItem("reveals", JSON.stringify(Object.fromEntries(kept)));
   }
 
-  reveal(thread: Thread, cx: Context) {
-    const count = thread.cards.length;
-    this.saveReveals({ ...this.reveals, [thread.id]: next(this.reveals[thread.id] ?? sync(undefined, count), count) });
-    cx.notify();
+  panelHeight() {
+    const zoom = (settings().zoom as number) || 1;
+    return (this.height ?? DEFAULT_HEIGHT * zoom) / zoom;
   }
 
   shownThread(): Thread | null {
-    const board = this.board;
-    if (!board) return null;
-    return board.threads.find(th => th.id === this.picked) ?? current(board);
+    return shownThread(this.board, this.picked);
+  }
+
+  // The open band marks the overview read, so the closed band flags it again only once it changes.
+  seeOverview(overview: Overview) {
+    const key = overviewKey(overview);
+    if (key === this.overviewSeen) return;
+    this.overviewSeen = key;
+    this.saveSeen(this.seen);
   }
 
   canReply() {
@@ -336,25 +326,30 @@ export default class Focus extends View {
     });
   }
 
+  composed(thread: Thread, typed: string) {
+    const re = this.replyTo?.thread === thread.id ? this.replyTo : null;
+    return composeReply(thread, re?.card ?? null, this.chosen, typed);
+  }
+
   submitDraft(cx: Context) {
     const thread = this.shownThread();
-    if (!thread) return;
-    const re = this.replyTo?.thread === thread.id ? this.replyTo : null;
-    this.send({ thread: thread.id, card: re?.card ?? null }, this.input.value(), cx, () => {
+    const reply = thread ? this.composed(thread, this.input.value()) : null;
+    if (!reply) return;
+    this.send(reply.target, reply.body, cx, () => {
       this.input.set_value("");
       this.draft = "";
       this.replyTo = null;
+      if (reply.target.card === null) this.chosen = new Set();
     });
   }
 
   pick(thread: Thread, cx: Context) {
-    this.picked = thread.status === "active" || thread.id === current(this.board)?.id ? null : thread.id;
+    this.picked = pickThread(this.board, thread);
     cx.notify();
   }
 
-  threadRow(th: Thread, shown: Thread, t: Colors) {
-    const selected = th.id === shown?.id;
-    const count = selected ? 0 : unread(this.reveals[th.id], th.cards.length);
+  threadRow(th: Thread, selected: boolean, t: Colors) {
+    const count = selected ? 0 : unseen(this.seen[th.id], th.cards.length);
     const outcome = th.outcome && (th.status === "done" || th.status === "waiting" || th.status === "dropped") ? th.outcome : null;
     const ink = th.status === "done" ? t.muted : th.status === "dropped" ? t.dim : t.foreground;
     const answered = th.id === this.answered;
@@ -367,9 +362,10 @@ export default class Focus extends View {
         .child(div().id(`thread-title-${th.id}`).flex_1().min_w(0).truncate().text_color(ink).tooltip(th.title)
           .when(th.status === "dropped", el => el.line_through()).child(th.title))
         .when(count > 0, el => el.child(div().id(`thread-unread-${th.id}`).flex_none().text_size(11.5).text_color(t.accent).tooltip(`${count} unread`).child(String(count)))))
-      // Wraps rather than cuts off, so more of the outcome shows.
-      .when(Boolean(outcome), el => el.child(div().id(`thread-outcome-${th.id}`).pl(21).pb(2).text_size(11.5).text_color(t.muted)
-        .tooltip(outcome).child(outcome)));
+      // Wraps to at most two lines, so a long outcome doesn't stretch the list. No style cuts text by lines,
+      // so the height is capped instead; the whole outcome is in the tooltip and the head.
+      .when(Boolean(outcome), el => el.child(div().id(`thread-outcome-${th.id}`).ml(21).mb(2).max_h(32).overflow_hidden()
+        .text_size(11.5).line_height("16px").text_color(t.muted).tooltip(outcome).child(outcome)));
   }
 
   card(c: Card, index: number, last: boolean, thread: Thread, t: Colors, width: number, figure: Figure) {
@@ -389,31 +385,30 @@ export default class Focus extends View {
             cx.notify();
           })
           .child("Reply"))))
-      .when(Boolean(c.note), el => el.child(div().text_size(12.5).text_color(t.muted).child(c.note)))
+      .when(Boolean(c.note), el => el.child(rich(c.note, `note-${thread.id}-${index}`, t).text_size(12.5).text_color(t.muted)))
       // The open card's padding and border take 26 px from the body's width.
       .when(Boolean(c.visual), el => el.child(visual(c.visual, { t, width, room: width - 28 - 26, font: settings().font_family as string, key: `${thread.id}-${index}`, figure })));
   }
 
-  // answerable: false leaves out the answer field, whose input state can be shown only once.
-  banner(thread: Thread, t: Colors, answerable = true) {
-    const look = ({ waiting: ["Needs you", t.blocked], done: ["Resolved", t.done], dropped: ["Dropped", t.dim] } as Partial<Record<Status, [string, Color]>>)[thread.status];
-    if (!look || !thread.outcome) return null;
-    // Answered here, before Claude has written to the board: no second answer is offered meanwhile.
+  // What a waiting topic asks, in a frame of its status color: the options to answer with, or the
+  // answer already sent, before Claude has written to the board.
+  ask(thread: Thread, t: Colors) {
     if (thread.id === this.answered) {
-      return v_flex().p(10).gap(3).flex_none().rounded(8).border_1().border_color(t.working).bg(t.raised)
-        .child(div().text_size(10.5).font_semibold().text_color(t.working).child("Answered · waiting for Claude"))
-        .child(div().text_size(13).child(thread.outcome))
-        .child(div().pt(2).text_size(12.5).text_color(t.muted).child(`You: ${this.sent.body}`));
+      return v_flex().id(`ask-${thread.id}`).mt(6).p(10).gap(3).flex_none().rounded(8).border_1().border_color(t.working).bg(t.raised)
+        .when(Boolean(thread.outcome), el => el.child(div().text_size(13).child(thread.outcome)))
+        .child(div().text_size(12.5).text_color(t.muted).child(`You: ${this.sent.body}`));
     }
-    const [label, status] = look;
-    // The frame and label take the color of what the card waits for: a picked option to confirm turns them to the warning color.
-    const color = thread.status === "waiting" && this.pending?.thread === thread.id ? t.ansi3 : status;
-    return v_flex().p(10).gap(3).flex_none().rounded(8).border_1().border_color(color).bg(t.raised)
-      .child(div().text_size(10.5).font_semibold().text_color(color).child(label))
-      .child(div().text_size(13).child(thread.outcome))
-      .when(thread.status === "waiting" && thread.options.length > 0 && this.canReply(), el => el.child(h_flex().flex_wrap().gap(6).pt(4)
+    const choices = thread.options.length > 0 && this.canReply();
+    if (!thread.outcome && !choices) return null;
+    const pending = this.pending?.thread === thread.id ? this.pending : null;
+    // The frame takes the color of what the question waits for: a picked option to confirm turns it to the warning color.
+    const color = pending ? t.ansi3 : t.blocked;
+    return v_flex().id(`ask-${thread.id}`).mt(6).p(10).gap(3).flex_none().rounded(8).border_1().border_color(color).bg(t.raised)
+      .when(Boolean(thread.outcome), el => el.child(div().text_size(13).child(thread.outcome)))
+      .when(choices, el => el.child(h_flex().flex_wrap().gap(6).pt(4)
         .children(thread.options.map((option, i) => {
           const twoStep = !thread.multiple && thread.confirm.includes(option);
+          const recommended = option === thread.recommended;
           const on = thread.multiple ? this.chosen.has(option) : this.pending?.thread === thread.id && this.pending.option === option;
           // A multiple-choice option shows its pick in the checkbox instead.
           const label = `${on && !thread.multiple ? "✓ " : ""}${option}`;
@@ -427,79 +422,75 @@ export default class Focus extends View {
           // A two-step option takes the warning color and a dashed frame, so the whole button reads differently.
           const fill = twoStep ? withAlpha(t.ansi3, on ? "33" : "14") : on ? t.selected : t.background;
           const hover = twoStep ? withAlpha(t.ansi3, on ? "33" : "26") : t.hover;
-          return h_flex().id(`option-${thread.id}-${i}`).gap(6).items_center().px(10).py(4).rounded(7).border_1().text_size(12.5)
+          return h_flex().id(`option-${thread.id}-${i}`).max_w_full().gap(6).items_center().px(10).py(4).rounded(7).border_1().text_size(12.5)
             .when(twoStep, b => b.border_dashed().tooltip("Asks before sending").child(mark))
             .when(thread.multiple, b => b.child(box))
-            .border_color(twoStep ? t.ansi3 : t.input).bg(fill)
+            // The suggested option has an accent frame and a tag, so it doesn't stand out by color alone. A
+            // two-step option keeps its warning frame and gets the tag only.
+            .when(recommended, b => b.child(chip("Recommended", t.accent)))
+            .border_color(twoStep ? t.ansi3 : recommended ? t.accent : t.input).bg(fill)
             .when(on, b => b.font_medium())
             .when(this.sending, b => b.opacity(0.5))
             .when(!this.sending, b => b.cursor_pointer().hover(s => s.bg(hover)))
             .on_click((_e, cx) => thread.multiple ? this.toggleOption(option, cx) : this.pressOption(thread, option, cx))
-            .child(label);
+            // A long option wraps inside the button instead of running past the box.
+            .child(div().min_w(0).child(label));
         }))))
-      .when(thread.status === "waiting" && this.canReply() && (answerable || this.picksToConfirm(thread)), el => el.child(this.answer(thread, t, answerable)));
+      // The row is there before a pick too, so picking an option doesn't make the head taller.
+      .when(choices && !thread.multiple && thread.confirm.length > 0, el => el.child(div().pt(4).child(this.confirmRow(thread, t, pending))));
   }
 
-  // Shown where each reply was sent from: at the bottom composer and under a waiting question's answer.
-  sendStatus(where: string, t: Colors) {
-    if (this.sendFailure) return div().id(`${where}-send-error`).truncate().text_size(11.5).text_color(t.ansi1).tooltip(this.sendFailure).child(this.sendFailure);
-    // An answered question says so in its own banner.
+  // The picked topic above its cards: its status, its title, and what it asks or how it ended.
+  // cap: the most height the head takes; a long question and its options scroll inside it, so the cards
+  // and the reply field below keep their room.
+  head(thread: Thread, t: Colors, cap: number | null = null) {
+    const [label, color] = thread.id === this.answered ? ["Answered · waiting for Claude", t.working] : ({
+      active: ["Now", t.working], open: ["Open", t.dim], waiting: ["Needs you", t.blocked], done: ["Resolved", t.done], dropped: ["Dropped", t.dim],
+    } as Record<Status, [string, Color]>)[thread.status];
+    const ended = (thread.status === "done" || thread.status === "dropped") && Boolean(thread.outcome);
+    const ask = thread.status === "waiting" ? this.ask(thread, t) : null;
+    const body = v_flex().id(`head-body-${thread.id}`).px(14).pt(10).pb(12).gap(2)
+      .when(cap !== null, el => el.max_h(cap).overflow_y_scrollbar())
+      .child(div().text_size(10.5).font_semibold().text_color(color).child(label))
+      .child(div().text_size(15.5).font_semibold().child(thread.title))
+      .when(Boolean(ask), el => el.child(ask))
+      .when(ended, el => el.child(div().pt(2).text_size(13).text_color(t.muted).child(thread.outcome)));
+    // The cap goes on an inner element: a scrolling element sized by a parent of fixed height fills it, while
+    // one inside a parent of content height is only as tall as its content.
+    return v_flex().id(`head-${thread.id}`).flex_none().border_b_1().border_color(t.border).child(body);
+  }
+
+  sendStatus(t: Colors) {
+    if (this.sendFailure) return div().id("focus-send-error").truncate().text_size(11.5).text_color(t.ansi1).tooltip(this.sendFailure).child(this.sendFailure);
+    // An answered question says so in its head.
     return this.sent && this.sent.thread !== this.answered ? div().text_size(11.5).text_color(t.dim).child("Sent · waiting for Claude") : null;
   }
 
-  picksToConfirm(thread: Thread) {
-    return !thread.multiple && this.pending?.thread === thread.id;
-  }
-
-  // While an option waits to be confirmed, its Send and Cancel take the answer row's place at the same
-  // height, so the card doesn't grow. The typed answer stays in its state and is back after Cancel.
-  // live: false leaves out the answer field, whose input state can be shown only once.
-  answer(thread: Thread, t: Colors, live: boolean) {
-    const status = this.sendStatus("focus-answer", t);
-    const row = this.picksToConfirm(thread) ? this.confirmRow(thread, t) : live ? this.answerRow(thread, t) : null;
-    return v_flex().gap(4).pt(4)
-      .when(Boolean(row), el => el.child(row))
-      .when(Boolean(status), el => el.child(status));
-  }
-
-  confirmRow(thread: Thread, t: Colors) {
-    return h_flex().h(ANSWER_ROW).gap(8).items_center()
-      .child(div().id(`confirm-send-${thread.id}`).h(ANSWER_ROW).px(12).flex().items_center().min_w(0).rounded(8).bg(t.solid).text_color(t.solid_foreground)
+  // Send and Cancel for the option picked; before a pick, which options take a second press.
+  confirmRow(thread: Thread, t: Colors, pending: PendingChoice | null) {
+    if (!pending) {
+      return h_flex().id(`confirm-hint-${thread.id}`).h(CONFIRM_ROW).flex_none().items_center().text_size(11.5).text_color(t.dim)
+        .child("Options marked ! ask before sending");
+    }
+    return h_flex().h(CONFIRM_ROW).flex_none().gap(8).items_center()
+      .child(div().id(`confirm-send-${thread.id}`).h(CONFIRM_ROW).px(12).flex().items_center().min_w(0).rounded(8).bg(t.solid).text_color(t.solid_foreground)
         .text_size(12.5).font_medium().truncate()
         .when(this.sending, b => b.opacity(0.5))
         .when(!this.sending, b => b.cursor_pointer().hover(s => s.opacity(0.88)))
         .on_click((_e, cx) => this.confirmPending(cx))
-        .child(this.sending ? "Sending…" : `Send「${this.pending.option}」`))
-      .child(div().id(`confirm-cancel-${thread.id}`).h(ANSWER_ROW).px(8).flex().flex_none().items_center().rounded(8).text_size(12.5).text_color(t.muted)
+        .child(this.sending ? "Sending…" : `Send「${pending.option}」`))
+      .child(div().id(`confirm-cancel-${thread.id}`).h(CONFIRM_ROW).px(8).flex().flex_none().items_center().rounded(8).text_size(12.5).text_color(t.muted)
         .cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
         .on_click((_e, cx) => { this.pending = null; cx.notify(); })
         .child("Cancel"));
   }
 
-  answerRow(thread: Thread, t: Colors) {
-    const picked = thread.multiple && thread.options.some(o => this.chosen.has(o));
-    const ready = (this.answerDraft.trim() !== "" || picked) && !this.sending;
-    const state = this.answerInput(thread);
-    return h_flex().h(ANSWER_ROW).gap(6).items_center()
-        .child(h_flex().id("focus-answer-input").flex_1().min_w(0).h(ANSWER_ROW).px(10).items_center().rounded(8).border_1()
-          .border_color(this.answerFocused ? t.accent : t.input).bg(t.background).cursor_text()
-          .on_click(() => state.focus())
-          .child(Input.new(state).flex_1().min_w(0).h_full().text_size(12.5).text_color(t.foreground)))
-        .child(h_flex().id("focus-answer-send").h(ANSWER_ROW).px(12).flex_none().items_center().rounded(8)
-          .bg(ready ? t.solid : t.raised).text_color(ready ? t.solid_foreground : t.dim).text_size(12.5).font_medium()
-          .when(ready, el => el.cursor_pointer().hover(s => s.opacity(0.88)))
-          .on_click((_e, cx) => this.submitAnswer(cx))
-          .child(this.sending ? "Sending…" : "Send"));
-  }
-
   composer(thread: Thread, t: Colors) {
     const re = this.replyTo;
-    const ready = this.draft.trim() !== "" && !this.sending;
-    const status = this.sendStatus("focus", t);
+    const ready = !this.sending && this.composed(thread, this.draft) !== null;
+    const status = this.sendStatus(t);
     return v_flex().flex_none().px(10).pt(8).pb(10).gap(6).border_t(1).border_color(t.border)
       .when(Boolean(status), el => el.child(status))
-      .when(!re, el => el.child(div().id("focus-reply-thread").h(20).flex().items_center().truncate().text_size(11.5).text_color(t.muted)
-        .tooltip(thread.title).child(`Reply to: ${thread.title}`)))
       .when(Boolean(re), el => el.child(h_flex().h(20).gap(6).items_center().text_size(11.5).text_color(t.muted)
         .child(div().id("focus-reply-to").flex_1().min_w(0).truncate().tooltip(re.title).child(`Re: #${re.card} ${re.title}`))
         .child(div().id("focus-reply-clear").flex_none().px(4).rounded(4).text_color(t.dim).cursor_pointer()
@@ -518,78 +509,130 @@ export default class Focus extends View {
           .child(this.sending ? "Sending…" : "Send")));
   }
 
-  // The same overview shows whichever question is shown. divided: a line separates it from the cards below.
-  overview(o: Overview, t: Colors, width: number, figure: Figure, divided = true) {
-    const font = settings().font_family as string;
-    return v_flex().gap(10).flex_none()
-      .when(divided, el => el.pb(12).border_b_1().border_color(t.border))
-      .child(div().text_size(10.5).font_semibold().text_color(t.dim).child("Overview"))
-      .child(div().text_size(14).text_color(t.foreground).child(o.text))
-      .children(o.visuals.map((v, i) => visual(v, { t, width, room: width - 28, font, key: `overview:${i}`, figure })));
+  toggleOverview(kind: Layout["kind"], cx: Context) {
+    const open = !overviewOpen(this.overviewSaved[kind], kind);
+    this.overviewSaved = { ...this.overviewSaved, [kind]: String(open) };
+    if (!checking()) localStorage.setItem(`overview.open.${kind}`, String(open));
+    cx.notify();
   }
 
-  // The scrolling area: the overview when this layout keeps it here, then the shown question's cards
-  // and Next. live: the layout on screen, which owns the scroll handle; the others are built only by a check.
-  cardsArea(board: Board, thread: Thread | null, t: Colors, width: number, figure: Figure, { overview, banner, live }: { overview: boolean; banner: boolean; live: boolean }) {
-    const count = thread?.cards.length ?? 0;
-    const reveal = thread ? this.reveals[thread.id] ?? sync(undefined, count) : null;
-    const open = Math.min(reveal?.revealed ?? 0, count), left = count - open;
-    const withOverview = overview && Boolean(board.overview);
-    // scroll_to_item counts direct children, and the overview comes before the cards when it is here.
-    const first = withOverview ? 1 : 0;
+  // The overview of the whole conversation across the panel, above the topics. Open, it shows the text and
+  // the visuals, scrolling inside a height of its own so the topics below keep their room; closed, one row.
+  // live: false builds it for a check only, where clicks and drags do nothing.
+  band(o: Overview, t: Colors, width: number, height: number, kind: Layout["kind"], open: boolean, figure: Figure, live: boolean) {
+    const updated = !open && overviewUpdated(o, this.overviewSeen);
+    const chevron = svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(13).flex_none().text_color(t.dim);
+    const row = h_flex().id(`overview-toggle-${kind}`).h(BAND_ROW).px(14).gap(8).flex_none().items_center().cursor_pointer().hover(s => s.bg(t.hover))
+      .when(live, el => el.on_click((_e, cx) => this.toggleOverview(kind, cx)))
+      .child(div().flex_none().text_size(10.5).font_semibold().text_color(t.dim).child("Overview"))
+      // Beside the label, apart from the topics' marks at the start of their rows.
+      .when(updated, el => el.child(div().id(`overview-updated-${kind}`).size(14).flex_none().flex().items_center().justify_center().tooltip("Updated")
+        .child(div().size(6).rounded_full().bg(t.accent))))
+      .when(!open, el => el.child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.muted).child(o.text)))
+      .when(open, el => el.child(div().flex_1()))
+      .child(chevron);
+    const band = v_flex().id(`focus-overview-${kind}`).flex_none().child(row);
+    if (!open) return band.border_b_1().border_color(t.border);
+    const cap = bandCap(this.bandSaved[kind], height);
+    const font = settings().font_family as string;
+    const inner = Math.max(0, width - 28);
+    const cell = overviewCell(inner, o.visuals.length, kind);
+    const visuals = o.visuals.map((v, i) => div().min_w(0).when(kind === "side", el => el.flex_1())
+      .child(visual(v, { t, width: cell, room: cell, font, key: `overview:${i}`, figure })));
+    return band
+      .when(live, el => this.bandDragging(el, kind, height))
+      .child(v_flex().id(`overview-body-${kind}`).max_h(Math.max(0, cap - BAND_ROW - HANDLE_WIDTH)).overflow_y_scrollbar()
+        .px(14).pb(12).gap(10)
+        .child(rich(o.text, "overview-text", t).text_size(14).text_color(t.foreground))
+        .when(visuals.length > 0, el => el.child((kind === "side" ? h_flex().items_start() : v_flex()).gap(OVERVIEW_GAP).children(visuals))))
+      .child(this.bandGrip(kind, t, live));
+  }
+
+  // The drag follows the pointer anywhere in the window until the button is let go, like the sidebar's.
+  // The band's drawn height is where a drag starts, so the first move already changes it even when the
+  // content is shorter than the cap.
+  bandDragging(el: ReturnType<typeof v_flex>, kind: Layout["kind"], height: number) {
+    return el
+      .on_size_change((size, cx) => {
+        if (size.height === this.bandDrawn) return;
+        this.bandDrawn = size.height;
+        cx.notify();
+      })
+      .on_window_mouse_move((e, cx) => {
+        const drag = this.bandDrag;
+        if (!drag || drag.kind !== kind) return;
+        // Released outside the window: the drag is cancelled.
+        if (e.pressed_button !== "left") {
+          this.bandSaved = { ...this.bandSaved, [kind]: drag.before };
+          this.bandDrag = null;
+        } else {
+          this.bandSaved = { ...this.bandSaved, [kind]: bandCap(draggedHeight(drag.start, drag.fromY, e.position.y, (settings().zoom as number) || 1), height) };
+        }
+        cx.notify();
+      })
+      .on_window_mouse_up("left", (_e, cx) => {
+        if (this.bandDrag?.kind !== kind) return;
+        this.bandDrag = null;
+        const saved = this.bandSaved[kind];
+        if (saved !== null && !checking()) localStorage.setItem(`overview.height.${kind}`, String(saved));
+        cx.notify();
+      });
+  }
+
+  bandGrip(kind: Layout["kind"], t: Colors, live: boolean) {
+    const lit = this.bandDrag?.kind === kind || (live && this.bandHover);
+    return v_flex().id(`overview-handle-${kind}`).h(HANDLE_WIDTH).flex_none().justify_center().items_stretch().cursor_row_resize()
+      .tooltip("Drag to resize · double-click to reset")
+      .when(live, el => el
+        .on_hover((over, cx) => { this.bandHover = over; cx.notify(); })
+        .on_mouse_down("left", (e, cx) => {
+          cx.stop_propagation();
+          if (e.click_count >= 2) {
+            this.bandDrag = null;
+            this.bandSaved = { ...this.bandSaved, [kind]: null };
+            if (!checking()) localStorage.removeItem(`overview.height.${kind}`);
+          } else {
+            const zoom = (settings().zoom as number) || 1;
+            const start = this.bandDrawn !== null ? this.bandDrawn / zoom : bandCap(this.bandSaved[kind], (this.height ?? DEFAULT_HEIGHT * zoom) / zoom);
+            this.bandDrag = { kind, fromY: e.position.y, start, before: this.bandSaved[kind] };
+          }
+          cx.notify();
+        }))
+      .child(div().h(1).bg(lit ? t.accent : t.border));
+  }
+
+  // The scrolling area: the topic's cards. live: the layout on screen, which owns the scroll handle; the
+  // others are built only by a check.
+  cardsArea(thread: Thread, t: Colors, width: number, figure: Figure, live: boolean) {
+    const count = thread.cards.length;
     if (live) {
-      const last = this.lastShown;
-      if (thread && last?.thread === thread.id && open > last.revealed && open > 0) this.scroll.scroll_to_item(first + open - 1);
-      this.lastShown = thread ? { thread: thread.id, revealed: open } : null;
+      const target = scrollTarget(this.lastShown, thread.id, count);
+      if (target !== null) this.scroll.scroll_to_item(target);
+      this.lastShown = { thread: thread.id, count };
     }
     return v_flex().id("focus-cards").flex_1().min_h(0).overflow_y_scrollbar().when(live, el => el.track_scroll(this.scroll)).px(14).py(12).gap(10)
-      .when(withOverview, el => el.child(this.overview(board.overview, t, width, figure, Boolean(thread))))
-      .children(thread ? thread.cards.slice(0, open).map((c, i) => this.card(c, i, i === open - 1, thread, t, width, figure)) : [])
-      .when(Boolean(thread) && count === 0 && !banner && !withOverview, el => el.child(div().text_size(12.5).text_color(t.dim).child("No cards yet")))
-      .when(left > 0, el => el.child(h_flex().id("focus-next").h(30).flex_none().px(12).items_center().justify_center().rounded(7)
-        .border_1().border_color(t.border).text_size(12.5).text_color(t.muted).cursor_pointer()
-        .hover(s => s.bg(t.hover).text_color(t.foreground))
-        .on_click((_e, cx) => this.reveal(thread, cx))
-        .child(`Next (${left} more)`)));
+      .children(thread.cards.map((c, i) => this.card(c, i, i === count - 1, thread, t, width, figure)))
+      .when(count === 0, el => el.child(div().text_size(12.5).text_color(t.dim).child("No cards yet")));
   }
 
-  // The shown topic in a box of fixed height: its question card, or a plain card with the topic and
-  // its latest card. The box's frame is placed absolutely inside a sized container, so content that
-  // doesn't fit scrolls inside the frame instead of making it taller.
-  topicSlot(thread: Thread, t: Colors, live: boolean, height: number) {
-    const frame = this.banner(thread, t, live) ?? this.plainTopic(thread, t);
-    return div().flex_none().px(14).pt(12)
-      .child(div().relative().h(height).child(frame.id(`topic-slot-${thread.id}`).absolute().inset_0().overflow_y_scrollbar()));
+  // What is picked from the list. live: false builds it without the input state, which can be shown
+  // only once, for a check to try the other arrangements.
+  content(thread: Thread | null, t: Colors, width: number, figure: Figure, live: boolean) {
+    const column = v_flex().flex_1().min_w(0).min_h(0);
+    if (!thread) return column.child(div().p(14).text_size(12.5).text_color(t.dim).child("Nothing in focus"));
+    const composer = live && this.canReply() ? this.composer(thread, t) : null;
+    // The topic stays above the scrolling area, and the reply field below it.
+    return column
+      .child(this.head(thread, t, headCap(this.panelHeight())))
+      .child(this.cardsArea(thread, t, width, figure, live))
+      .when(Boolean(composer), el => el.child(composer));
   }
 
-  plainTopic(thread: Thread, t: Colors) {
-    const [label, color] = ({
-      active: ["Now", t.working], open: ["Open", t.dim], waiting: ["Needs you", t.blocked], done: ["Resolved", t.done], dropped: ["Dropped", t.dim],
-    } as Record<Status, [string, Color]>)[thread.status];
-    const count = thread.cards.length;
-    const open = Math.min((this.reveals[thread.id] ?? sync(undefined, count)).revealed, count);
-    const latest = open > 0 ? thread.cards[open - 1] : null;
-    return v_flex().p(10).gap(3).rounded(8).border_1().border_color(t.border).bg(t.raised)
-      .child(div().text_size(10.5).font_semibold().text_color(color).child(label))
-      .child(div().text_size(14).font_semibold().child(thread.title))
-      .when(Boolean(latest), el => el
-        .child(div().pt(4).text_size(10.5).font_semibold().text_color(t.dim).child("Latest"))
-        .child(div().text_size(12.5).text_color(t.muted).child(latest.title)))
-      .when(!latest, el => el.child(div().pt(4).text_size(12.5).text_color(t.dim).child("No cards yet")));
-  }
-
-  // Everything under the "Now" row, arranged for the width. live: false builds a layout without the
-  // input states, which can each be shown only once, for a check to try the other arrangement.
+  // The topics under the overview band, arranged for the width.
   arrangement(board: Board, shown: Thread | null, t: Colors, width: number, figure: Figure, live: boolean) {
     const layout = layoutFor(width, this.sidebarSaved);
-    const composer = live && shown && this.canReply() ? this.composer(shown, t) : null;
-    const body = layout.kind === "side" ? layout.body : width;
-    const content = Boolean(shown) || Boolean(board.overview);
-    // The question stays above the scrolling area, and the reply field below it.
-    const column = v_flex().flex_1().min_w(0).min_h(0)
-      .when(Boolean(shown), el => el.child(this.topicSlot(shown, t, live, layout.slot)))
-      .when(content, el => el.child(this.cardsArea(board, shown, t, body, figure, { overview: true, banner: Boolean(shown), live })))
-      .when(Boolean(composer), el => el.child(composer));
+    const column = this.content(shown, t, layout.kind === "side" ? layout.body : width, figure, live);
+    const listed = board.threads.length > 0;
     if (layout.kind === "side") {
       const lit = Boolean(this.drag) || this.handleHover;
       return h_flex().flex_1().min_h(0).items_stretch()
@@ -615,7 +658,7 @@ export default class Focus extends View {
           }))
         // The sidebar scrolls as a whole, so the resolved topics need no scrolling area of their own.
         .child(v_flex().id("focus-sidebar").w(layout.sidebar).flex_none().min_h(0).overflow_y_scrollbar()
-          .when(board.threads.length > 0, el => el.child(this.threads(board, shown, t, false, false))))
+          .when(listed, el => el.child(this.threads(board, shown, t, false, false))))
         .child(h_flex().id("sidebar-handle").w(HANDLE_WIDTH).flex_none().justify_center().items_stretch().cursor_col_resize()
           .tooltip("Drag to resize · double-click to reset")
           .on_hover((over, cx) => { this.handleHover = over; cx.notify(); })
@@ -634,31 +677,17 @@ export default class Focus extends View {
         .child(column);
     }
     return v_flex().flex_1().min_h(0)
-      .when(board.threads.length > 0, el => el.child(this.threads(board, shown, t, true, true)))
+      .when(listed, el => el.child(this.threads(board, shown, t, true, true)))
       .child(column);
-  }
-
-  header(board: Board, following: boolean, t: Colors) {
-    const active = board.threads.find(th => th.status === "active");
-    const waiting = board.threads.find(th => th.status === "waiting");
-    const now = active ?? waiting;
-    const answered = !active && waiting && waiting.id === this.answered;
-    const [label, color] = active ? ["Now", t.working] : answered ? ["Answered · Claude is working", t.working] : waiting ? ["Needs you", t.blocked] : ["Now", t.dim];
-    return v_flex().px(14).pt(6).pb(10).gap(2).flex_none().border_b_1().border_color(t.border)
-      .child(h_flex().h(18).gap(6).items_center()
-        .child(div().text_size(10.5).font_semibold().text_color(color).child(label))
-        .child(div().flex_1())
-        .when(!following, el => el.child(div().id("back-to-now").h(18).px(6).flex().items_center().rounded(5).text_size(11).text_color(t.accent)
-          .cursor_pointer().hover(s => s.bg(t.hover)).on_click((_e, cx) => { this.picked = null; cx.notify(); }).child("Back to now"))))
-      .child(div().text_size(15.5).font_semibold().text_color(now ? t.foreground : t.muted).child(now?.title ?? "Nothing in focus"));
   }
 
   // divided: a line under the list, where nothing else separates it from what follows.
   // capped: the resolved topics scroll on their own, when nothing around the list scrolls.
-  threads(board: Board, shown: Thread, t: Colors, divided: boolean, capped: boolean) {
+  threads(board: Board, shown: Thread | null, t: Colors, divided: boolean, capped: boolean) {
     const done = resolved(board);
+    const selected = shown?.id ?? null;
     return v_flex().px(6).py(6).gap(1).flex_none().when(divided, el => el.border_b_1().border_color(t.border))
-      .children(unresolved(board).map(th => this.threadRow(th, shown, t)))
+      .children(unresolved(board).map(th => this.threadRow(th, th.id === selected, t)))
       .when(done.length > 0, el => el.child(h_flex().id("resolved-toggle").h(26).px(8).gap(7).flex_none().items_center().rounded(7)
         .text_size(11.5).text_color(t.muted).cursor_pointer().hover(s => s.bg(t.hover))
         .on_click((_e, cx) => {
@@ -672,20 +701,26 @@ export default class Focus extends View {
         .child(svg(`mods/workspace-chrome/chevron-${this.resolvedOpen ? "down" : "right"}.svg`).size(13).text_color(t.dim))))
       .when(done.length > 0 && this.resolvedOpen, el => el.child(v_flex().id("resolved-list").gap(1)
         .when(capped, el => el.max_h(168).overflow_y_scrollbar())
-        .children(done.map(th => this.threadRow(th, shown, t)))));
+        .children(done.map(th => this.threadRow(th, th.id === selected, t)))));
   }
 
   render(cx: Context) {
     this.refresh(cx);
     const t = theme() as Colors;
     const bare = props()?.bare === true;
-    const width = (this.width ?? DEFAULT_WIDTH * ((settings().zoom as number) || 1)) / ((settings().zoom as number) || 1);
+    const zoom = (settings().zoom as number) || 1;
+    const width = (this.width ?? DEFAULT_WIDTH * zoom) / zoom;
+    const height = this.panelHeight();
     const board = this.board;
-    if (board && this.picked && !board.threads.some(th => th.id === this.picked)) this.picked = null;
-    const auto = board ? current(board) : null;
-    const shown = this.shownThread();
-    if (this.replyTo && this.replyTo.thread !== shown?.id) this.replyTo = null;
-    this.syncAnswer(shown);
+    this.picked = livePick(this.picked, board);
+    const thread = shownThread(board, this.picked);
+    if (this.replyTo && this.replyTo.thread !== thread?.id) this.replyTo = null;
+    this.syncAnswer(thread);
+    // The topic on screen has every card seen.
+    if (thread && this.seen[thread.id] !== thread.cards.length) this.saveSeen({ ...this.seen, [thread.id]: thread.cards.length });
+    const kind = layoutFor(width, this.sidebarSaved).kind;
+    const bandOpen = overviewOpen(this.overviewSaved[kind], kind);
+    if (board?.overview && bandOpen) this.seeOverview(board.overview);
     const { done, total } = board ? progress(board) : { done: 0, total: 0 };
     this.answered = answeredThread(this.sent, board);
     this.pending = livePending(this.pending, board);
@@ -693,8 +728,9 @@ export default class Focus extends View {
     const status = checking() ? "working" : agentStatus(this.source, agents(), spaces());
     return v_flex().id("focus-root").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
       .on_size_change((size, cx) => {
-        if (size.width === this.width) return;
+        if (size.width === this.width && size.height === this.height) return;
         this.width = size.width;
+        this.height = size.height;
         cx.notify();
       })
       .when(!bare, el => el.rounded(10).bg(t.background).border_1().border_color(t.border))
@@ -711,15 +747,19 @@ export default class Focus extends View {
       .when(Boolean(this.error), el => el.child(div().id("focus-error").flex_none().px(14).py(4).truncate().text_size(11.5).text_color(t.ansi1)
         .tooltip(this.error).child(this.error)))
       .when(Boolean(board), el => el
-        .child(this.header(board, !this.picked || this.picked === auto?.id, t))
-        .child(this.arrangement(board, shown, t, width, figure, true))
-        // A check renders once at the default width: the side-by-side arrangement and the other waiting
-        // questions' cards are added so that it builds them too.
+        .when(Boolean(board.overview), el => el.child(this.band(board.overview, t, width, height, kind, bandOpen, figure, true)))
+        // A board of only an overview shows the band alone.
+        .when(board.threads.length > 0 || !board.overview, el => el.child(this.arrangement(board, thread, t, width, figure, true)))
+        // A check renders once at the default width, showing one topic: the side-by-side arrangement, the
+        // overview band open and closed in both, and the other topics' heads are added so that it builds them too.
         .when(checking(), el => el
-          .child(div().id("check-side").child(this.arrangement(board, shown, t, 1000, figure, false)))
-          // The shown topic has a question card, so a topic without one is added for the plain slot.
-          .children(board.threads.filter(th => th.status === "active" && !th.outcome).slice(0, 1).map(th => this.topicSlot(th, t, false, SLOT_STACKED)))
-          .children(board.threads.filter(th => th.status === "waiting" && th.id !== shown?.id).map(th => this.banner(th, t, false)))))
+          .child(div().id("check-side").child(this.arrangement(board, thread, t, 1000, figure, false)))
+          .when(Boolean(board.overview), el => el.child(div().id("check-bands")
+            .children((["side", "stacked"] as const).flatMap(k => [true, false].map(open => div().id(`check-band-${k}-${open}`)
+              .child(this.band(board.overview, t, k === "side" ? 1000 : width, height, k, open, figure, false)))))))
+          .children(board.threads.filter(th => th.id !== thread?.id).map(th => div().id(`check-head-${th.id}`).child(this.head(th, t))))
+          // The picked option's thread shows Send and Cancel, so its row before a pick is added.
+          .children(board.threads.filter(th => th.id === this.pending?.thread).map(th => div().id(`check-confirm-${th.id}`).child(this.confirmRow(th, t, null))))))
       .when(!board && !this.shown, el => el.child(v_flex().p(14).gap(4).text_size(12.5)
         .child(div().text_color(t.muted).child("The questions this conversation is working through show here, one card at a time."))
         .child(div().text_color(t.dim).child("Ask Claude to run /focus-board in this space to start a board."))))

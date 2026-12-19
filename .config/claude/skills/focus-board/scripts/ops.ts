@@ -18,52 +18,54 @@ export type Visual =
 
 export interface Card { id: number; role: Role; title: string; note: string | null; visual: Visual | null }
 // confirm: the options with a heavy result, which the panel sends only after a second press.
-export interface Thread { id: string; title: string; status: Status; outcome: string | null; options: string[]; multiple: boolean; confirm: string[]; cards: Card[] }
+// recommended: the option the session suggests, which the panel sets apart from the others.
+export interface Thread { id: string; title: string; status: Status; outcome: string | null; options: string[]; multiple: boolean; confirm: string[]; recommended: string | null; cards: Card[] }
 export interface Overview { text: string; visuals: Visual[] }
 export interface Board { version: 1; title: string; rev: number; next_card: number; overview: Overview | null; threads: Thread[] }
 
 export const LIMITS = {
   // Display width: East Asian wide characters count 2.
   width: {
-    "board.title": 60,
-    "overview.text": 200,
-    "thread.title": 56,
-    "wait.ask": 80,
-    "resolve.outcome": 80,
-    "drop.reason": 80,
-    "wait.option": 32,
-    "card.title": 72,
-    "card.note": 160,
-    "flow.node": 24,
-    "flow.edge": 16,
-    "compare.name": 24,
-    "compare.point": 40,
-    "change.before": 64,
-    "change.after": 64,
-    "list.item": 56,
-    "terms.term": 24,
-    "terms.meaning": 72,
-    "code.line": 56,
-    "table.column": 20,
-    "table.cell": 40,
+    "board.title": 80,
+    "overview.text": 400,
+    "thread.title": 72,
+    "wait.ask": 160,
+    "resolve.outcome": 160,
+    "drop.reason": 160,
+    "wait.option": 48,
+    "card.title": 100,
+    "card.note": 400,
+    "flow.node": 32,
+    "flow.edge": 24,
+    "compare.name": 32,
+    "compare.point": 80,
+    "change.before": 120,
+    "change.after": 120,
+    "list.item": 120,
+    "terms.term": 32,
+    "terms.meaning": 160,
+    "code.line": 100,
+    "table.column": 28,
+    "table.cell": 80,
     // The total across lines.
-    "markdown.text": 1200,
+    "markdown.text": 2400,
   },
   count: {
     "wait.options": [2, 4],
-    "flow.nodes": [2, 5],
-    "compare.options": [2, 3],
-    "compare.points": [1, 3],
-    "list.items": [2, 4],
-    "terms.items": [1, 3],
-    "code.lines": [1, 6],
-    "table.columns": [2, 4],
-    "table.rows": [1, 6],
+    "flow.nodes": [2, 7],
+    "compare.options": [2, 4],
+    "compare.points": [1, 5],
+    "list.items": [1, 8],
+    "terms.items": [1, 6],
+    "code.lines": [1, 16],
+    "table.columns": [2, 5],
+    "table.rows": [1, 12],
     "overview.visuals": [0, 3],
-    "markdown.lines": [1, 24],
+    "markdown.lines": [1, 48],
   },
   svgLength: 16000,
-  cardsPerApply: 2,
+  urlLength: 500,
+  cardsPerApply: 4,
   unresolvedThreads: 7,
 } as const;
 
@@ -136,6 +138,48 @@ export function svgProblem(source: string): string | null {
   return null;
 }
 
+// NOTE: the same rules as the link parsing in the focus-board mod's links.ts.
+// A link is [label](url), or a bare http(s) URL that ends before a space, <, >, " or a non-ASCII
+// character and leaves out the punctuation that usually follows it in a sentence.
+const LINK = /\[([^\]]+)\]\(([^)\s]+)\)|https?:\/\/[!#-;=?-~]+/g;
+const TRAILING = /[.,;:!?)\]']+$/;
+
+export type Segment = { kind: "text"; text: string } | { kind: "link"; label: string; url: string; bare: boolean };
+
+// An absolute http or https URL whose host is a name or an IP address. Credentials before the host are
+// refused, since they let the start of a URL look like a host it doesn't go to.
+const URL_SHAPE = /^https?:\/\/(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*|\[[0-9a-f:.]+\])(?::\d{1,5})?(?:[/?#]\S*)?$/i;
+
+export const webUrl = (url: string): boolean => URL_SHAPE.test(url) && /^https?:/.test(url);
+
+// The text split into plain runs and links. A [label](url) is a link whatever its url, so the CLI can
+// name a bad one; a bare URL without a host stays text.
+export function parseLinks(text: string): Segment[] {
+  const segments: Segment[] = [];
+  let plain = "", last = 0;
+  for (const m of text.matchAll(LINK)) {
+    let written = m[0], link: Segment | null = null;
+    if (m[1] !== undefined) link = { kind: "link", label: m[1], url: m[2], bare: false };
+    else {
+      written = written.replace(TRAILING, "");
+      if (webUrl(written)) link = { kind: "link", label: written, url: written, bare: true };
+    }
+    plain += text.slice(last, m.index);
+    if (link) {
+      if (plain) segments.push({ kind: "text", text: plain });
+      segments.push(link);
+      plain = "";
+    } else plain += written;
+    last = m.index + written.length;
+  }
+  plain += text.slice(last);
+  if (plain) segments.push({ kind: "text", text: plain });
+  return segments;
+}
+
+// What the panel shows: a [label](url) takes the width of its label alone.
+export const shown = (text: string) => parseLinks(text).map(s => (s.kind === "text" ? s.text : s.label)).join("");
+
 // Hangul, CJK, kana, fullwidth forms and the common emoji blocks; enough to make Japanese count 2.
 const WIDE: [number, number][] = [
   [0x1100, 0x115f], [0x2e80, 0x303e], [0x3041, 0x33ff], [0x3400, 0x4dbf], [0x4e00, 0x9fff], [0xa000, 0xa4cf],
@@ -178,6 +222,7 @@ export function fromJSON(value: unknown): Board | null {
       options: Array.isArray(t.options) ? t.options.filter((o): o is string => typeof o === "string") : [],
       multiple: t.multiple === true,
       confirm: Array.isArray(t.confirm) ? t.confirm.filter((c): c is string => typeof c === "string") : [],
+      recommended: typeof t.recommended === "string" ? t.recommended : null,
       cards,
     }];
   });
@@ -212,7 +257,7 @@ class Check {
     this.errors.push(`${this.at}${field ? " " + field : ""}: ${message}`);
   }
 
-  text(field: string, value: unknown, limit: WidthKey, { required = true, multiline = false } = {}): string | null {
+  text(field: string, value: unknown, limit: WidthKey, { required = true, multiline = false, links = false } = {}): string | null {
     if (value === undefined || value === null || (typeof value === "string" && !value.trim())) {
       if (required) this.fail(field, value === undefined || value === null ? "必須の項目です" : "空にできません");
       return null;
@@ -226,8 +271,18 @@ class Check {
       return null;
     }
     if (!this.plain(field, multiline ? value.replace(/\n/g, "") : value)) return null;
-    this.fits(field, value, limit);
+    if (links) this.links(field, value);
+    this.fits(field, links ? shown(value) : value, limit);
     return value;
+  }
+
+  links(field: string, value: string) {
+    for (const s of parseLinks(value)) {
+      if (s.kind !== "link" || s.bare) continue;
+      const { label, url } = s;
+      if (!webUrl(url)) this.fail(field, `リンク [${label}] の URL ${JSON.stringify(url)} は、ホストを持つ http または https の絶対 URL にしてください`);
+      else if (url.length > LIMITS.urlLength) this.fail(field, `リンク [${label}] の URL の長さ ${url.length} が上限 ${LIMITS.urlLength} 文字を超えています`);
+    }
   }
 
   plain(field: string, value: string): boolean {
@@ -302,7 +357,7 @@ function visual(check: Check, value: unknown, at = "card.visual"): Visual | null
         check.fields(where, o, ["name", "points", "chosen"]);
         return {
           name: check.text(`${where}.name`, o.name, "compare.name"),
-          points: check.list(`${where}.points`, o.points, "compare.points").map((p, j) => check.text(`${where}.points[${j}]`, p, "compare.point")),
+          points: check.list(`${where}.points`, o.points, "compare.points").map((p, j) => check.text(`${where}.points[${j}]`, p, "compare.point", { links: true })),
           chosen: check.bool(`${where}.chosen`, o.chosen),
         };
       });
@@ -313,7 +368,7 @@ function visual(check: Check, value: unknown, at = "card.visual"): Visual | null
     case "list":
       return {
         type,
-        items: check.list(`${at}.items`, value.items, "list.items").map((item, i) => check.text(`${at}.items[${i}]`, item, "list.item")),
+        items: check.list(`${at}.items`, value.items, "list.items").map((item, i) => check.text(`${at}.items[${i}]`, item, "list.item", { links: true })),
         ordered: check.bool(`${at}.ordered`, value.ordered),
       };
     case "terms": {
@@ -321,7 +376,7 @@ function visual(check: Check, value: unknown, at = "card.visual"): Visual | null
         const where = `${at}.items[${i}]`;
         if (!isObject(o)) { check.fail(where, "オブジェクトで指定してください"); return null; }
         check.fields(where, o, ["term", "meaning"]);
-        return { term: check.text(`${where}.term`, o.term, "terms.term"), meaning: check.text(`${where}.meaning`, o.meaning, "terms.meaning") };
+        return { term: check.text(`${where}.term`, o.term, "terms.term"), meaning: check.text(`${where}.meaning`, o.meaning, "terms.meaning", { links: true }) };
       });
       return { type, items };
     }
@@ -345,7 +400,7 @@ function visual(check: Check, value: unknown, at = "card.visual"): Visual | null
         return row.map((cell, j) => {
           // A blank cell is allowed; it still may not hide a control character.
           if (typeof cell === "string" && !cell.trim()) return check.plain(`${where}[${j}]`, cell) ? "" : null;
-          return check.text(`${where}[${j}]`, cell, "table.cell");
+          return check.text(`${where}[${j}]`, cell, "table.cell", { links: true });
         });
       });
       return { type, columns, rows };
@@ -377,16 +432,19 @@ function visual(check: Check, value: unknown, at = "card.visual"): Visual | null
 }
 
 // Answers the panel offers as buttons on a waiting thread. Leaving them out clears the old ones.
-// An option is a label, or {label, confirm} for one whose result is heavy enough to ask twice.
-function choices(check: Check, value: unknown): { options: string[]; confirm: string[] } {
-  if (value === undefined || value === null) return { options: [], confirm: [] };
+// An option is a label, or {label, confirm, recommended} for one whose result is heavy enough to ask
+// twice or the one the session suggests. marked is true when any option sets recommended, a bad label
+// or value included, so an error already reported doesn't also report a missing recommendation.
+function choices(check: Check, value: unknown): { options: string[]; confirm: string[]; recommended: string | null; marked: boolean } {
+  if (value === undefined || value === null) return { options: [], confirm: [], recommended: null, marked: false };
   const seen = new Set<string>();
   const confirm: string[] = [];
+  let recommended: string | null = null, picked = 0, marked = false;
   const options = check.list("wait.options", value, "wait.options").map((option, i) => {
     const at = `wait.options[${i}]`;
     let field = at, label: unknown = option;
     if (isObject(option)) {
-      check.fields(at, option, ["label", "confirm"]);
+      check.fields(at, option, ["label", "confirm", "recommended"]);
       field = `${at}.label`;
       label = option.label;
     }
@@ -394,9 +452,17 @@ function choices(check: Check, value: unknown): { options: string[]; confirm: st
     if (text !== null && seen.has(text)) check.fail(field, `${JSON.stringify(text)} が重複しています`);
     seen.add(text);
     if (isObject(option) && check.bool(`${at}.confirm`, option.confirm) && text !== null) confirm.push(text);
+    if (isObject(option) && option.recommended !== undefined && option.recommended !== false) {
+      marked = true;
+      if (check.bool(`${at}.recommended`, option.recommended)) {
+        picked++;
+        recommended ??= text;
+      }
+    }
     return text;
   });
-  return { options, confirm };
+  if (picked > 1) check.fail("wait.options", `recommended を true にできる選択肢は 1 つだけです (${picked} 個あります)`);
+  return { options, confirm, recommended, marked };
 }
 
 const unresolved = (t: Thread) => t.status === "open" || t.status === "active" || t.status === "waiting";
@@ -442,7 +508,7 @@ export function applyOps(input: Board, ops: unknown): { board: Board; errors: st
         apply(() => {
           const thread = board.threads.find(t => t.id === id);
           if (thread) thread.title = title;
-          else board.threads.push({ id: id as string, title, status: "open", outcome: null, options: [], multiple: false, confirm: [], cards: [] });
+          else board.threads.push({ id: id as string, title, status: "open", outcome: null, options: [], multiple: false, confirm: [], recommended: null, cards: [] });
         });
         break;
       }
@@ -458,6 +524,7 @@ export function applyOps(input: Board, ops: unknown): { board: Board; errors: st
           thread.options = [];
           thread.multiple = false;
           thread.confirm = [];
+          thread.recommended = null;
         });
         break;
       }
@@ -467,15 +534,20 @@ export function applyOps(input: Board, ops: unknown): { board: Board; errors: st
         const field = { wait: "ask", resolve: "outcome", drop: "reason" }[name];
         const thread = find("id", op.id);
         const outcome = check.text(`${name}.${field}`, op[field], `${name}.${field}` as WidthKey);
-        const { options, confirm } = name === "wait" ? choices(check, op.options) : { options: [], confirm: [] };
+        const { options, confirm, recommended, marked } = name === "wait" ? choices(check, op.options) : { options: [], confirm: [], recommended: null, marked: false };
         const multiple = name === "wait" && check.bool("wait.multiple", op.multiple);
         if (multiple && !options.length) check.fail("wait.multiple", "options が無いときは true にできません");
+        // A multiple that isn't a boolean is already reported, and may have meant true.
+        if (options.length && (op.multiple === undefined || op.multiple === false) && !marked) {
+          check.fail("wait.options", '推奨する選択肢を 1 つ、{"label":"...","recommended":true} の形式で指定してください (multiple が true のときは省略できます)');
+        }
         apply(() => {
           thread.status = ({ wait: "waiting", resolve: "done", drop: "dropped" } as const)[name];
           thread.outcome = outcome;
           thread.options = options;
           thread.multiple = multiple;
           thread.confirm = confirm;
+          thread.recommended = recommended;
         });
         break;
       }
@@ -487,6 +559,7 @@ export function applyOps(input: Board, ops: unknown): { board: Board; errors: st
           thread.options = [];
           thread.multiple = false;
           thread.confirm = [];
+          thread.recommended = null;
         });
         break;
       }
@@ -494,7 +567,7 @@ export function applyOps(input: Board, ops: unknown): { board: Board; errors: st
         const thread = find("thread", op.thread);
         if (!ROLES.includes(op.role as Role)) check.fail("card.role", `${JSON.stringify(op.role)} は使えません (使える role: ${ROLES.join(", ")})`);
         const title = check.text("card.title", op.title, "card.title");
-        const note = check.text("card.note", op.note, "card.note", { required: false });
+        const note = check.text("card.note", op.note, "card.note", { required: false, links: true });
         const shape = visual(check, op.visual);
         cards++;
         apply(() => {
@@ -504,7 +577,7 @@ export function applyOps(input: Board, ops: unknown): { board: Board; errors: st
         break;
       }
       case "overview": {
-        const text = check.text("overview.text", op.text, "overview.text");
+        const text = check.text("overview.text", op.text, "overview.text", { links: true });
         if ("visual" in op) check.fail("overview.visual", `"visual" は使えません。配列の "visuals" で指定してください`);
         const given = op.visuals === undefined || op.visuals === null ? [] : check.list("overview.visuals", op.visuals, "overview.visuals");
         const shapes = given.map((v, i) => {
@@ -540,7 +613,8 @@ export function summary(board: Board, withCards: boolean): string {
   for (const status of ORDER) {
     for (const t of board.threads.filter(t => t.status === status)) {
       lines.push(`${t.status.padEnd(7)} ${t.id}  ${t.title}${t.outcome ? `  → ${t.outcome}` : ""}  (cards ${t.cards.length})`);
-      if (t.options.length) lines.push(`  options${t.multiple ? " (multiple)" : ""}: ${t.options.map(o => t.confirm.includes(o) ? `${o} (confirm)` : o).join(" | ")}`);
+      const marks = (o: string) => [o === t.recommended && "recommended", t.confirm.includes(o) && "confirm"].filter(Boolean).join(", ");
+      if (t.options.length) lines.push(`  options${t.multiple ? " (multiple)" : ""}: ${t.options.map(o => marks(o) ? `${o} (${marks(o)})` : o).join(" | ")}`);
       if (withCards) for (const c of t.cards) lines.push(`  #${c.id} ${c.role}: ${c.title}`);
     }
   }
