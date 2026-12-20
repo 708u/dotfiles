@@ -73,7 +73,7 @@ async function type($: Engine) {
   });
 }
 
-test("放置中は期限の 5 分前に fork し、6 時間の放置で止まる", async ($, on) => {
+test("放置中は期限の 5 分前に fork し、14 時間の放置で止まる", async ($, on) => {
   const { clock, forks } = engine(on);
   await respond($);
 
@@ -83,8 +83,8 @@ test("放置中は期限の 5 分前に fork し、6 時間の放置で止まる
   await clock.advance(2 * MINUTE);
   expect(forks()).toBe(1);
 
-  await clock.advance(10 * 60 * MINUTE);
-  expect(forks()).toBe(6);
+  await clock.advance(20 * 60 * MINUTE);
+  expect(forks()).toBe(15);
 });
 
 test("入力中は見送り、期限の 1 分前には入力中でも fork する", async ($, on) => {

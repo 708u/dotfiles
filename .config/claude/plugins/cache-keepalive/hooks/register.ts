@@ -11,6 +11,7 @@ const REFRESH_WINDOW = 5 * MINUTE;
 const LAST_CHANCE = 1 * MINUTE;
 const TYPING_GRACE = 1 * MINUTE;
 const POLL_INTERVAL = 30 * 1000;
+const DEFAULT_MAX_IDLE_HOURS = 14;
 
 const warmth = atom(
   { plugin: "cache-keepalive", key: "warmth" } as const,
@@ -26,7 +27,7 @@ let isForking = false;
 // cache の期限はリクエストを送り始めた時刻から数えるため、turn の終了時刻では生成時間の分だけ遅く見積もる
 let lastRequestStartedAt: number | null = null;
 // 放置がこれを超えたら戻らないと見て止める。fork 1 回の cache read は、model により作り直しの 1/80〜1/20
-let maxIdle = 6 * 60 * MINUTE;
+let maxIdle = DEFAULT_MAX_IDLE_HOURS * 60 * MINUTE;
 
 // fork は transcript に残らないため、送った回数と cache の当たり外れを後から確かめる手段として残す
 async function appendLog($: EngineInterface, entry: Record<string, unknown>) {
@@ -95,7 +96,8 @@ function markEdit($: EngineInterface) {
 }
 
 export const register: Register = (on, options) => {
-  maxIdle = Number(options.maxIdleHours ?? 6) * 60 * MINUTE;
+  maxIdle =
+    Number(options.maxIdleHours ?? DEFAULT_MAX_IDLE_HOURS) * 60 * MINUTE;
 
   on("session.start", ($, e, next) => {
     $.clock.every(POLL_INTERVAL, () =>
