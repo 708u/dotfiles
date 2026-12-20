@@ -104,6 +104,7 @@ in
       settings = {
         extraKnownMarketplaces = lib.mapAttrs (_: source: { inherit source; }) cfg.marketplaces;
         enabledPlugins = cfg.plugins;
+        pluginConfigs."cache-keepalive@cache-keepalive".options.maxIdleHours = "6";
         permissions.deny = [
           "Bash(find:*)"
           "Bash(git add --all:*)"
