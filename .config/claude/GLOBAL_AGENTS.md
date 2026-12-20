@@ -560,6 +560,8 @@ PR の変化を待つときは、「PR の変化を待つ」に従い、まず `
 
 ### hc
 
+あなたは herdr-core の terminal (`HC_TERMINAL_ID` が設定されている) 上で実行されており、ユーザーは herdr-app から同じ terminal を閲覧・操作する。`hc` で別の terminal やエージェントを操作する前に、`hc --skill` を読み込む。herdr-app の space や layout を扱う前に、`herdr-app --skill` を読み込む。
+
 別の terminal にある Claude Code に slash command を実行させるには、`hc send` ではなく `hc keys` で 1 キーずつ入力する。`hc send` は送信者名を含むタグでテキストを囲むため、Claude Code はそれをメッセージとして受け取り、コマンドとして実行しない。
 
 ```bash
