@@ -105,7 +105,6 @@ in
         extraKnownMarketplaces = lib.mapAttrs (_: source: { inherit source; }) cfg.marketplaces;
         enabledPlugins = cfg.plugins;
         env.CLAUDE_CODE_FORCE_TERMINAL_IMAGES = "1";
-        pluginConfigs."cache-keepalive@cache-keepalive".options.maxIdleHours = "6";
         permissions.deny = [
           "Bash(find:*)"
           "Bash(git add --all:*)"
