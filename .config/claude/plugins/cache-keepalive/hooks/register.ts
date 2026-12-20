@@ -35,6 +35,17 @@ let lastRequestStartedAt: number | null = null;
 let maxIdle = DEFAULT_MAX_IDLE_HOURS * 60 * MINUTE;
 // 次の turn を開始する prompt の発生元である。スケジュールされたタスクやチャネル通知で開始された turn を、人が再開した turn と分けて集計できるようにログに含める。
 let pendingOrigin: string | null = null;
+// cache を読み取るだけのリクエストは有効期間を返さないため、最後に cache へ書き込んだリクエストの有効期間を使う。
+let lastWrittenTtl: CacheTtl | null = null;
+
+type CacheTtl = Warmth["ttl"];
+
+// 会話の prefix は、同じリクエストでその後ろに 5 分のエントリも書き込む場合でも 1 時間の有効期間を維持するため、1 時間の書き込みが優先される。
+function ttlOf(usage: TurnStepResult["usage"]): CacheTtl | undefined {
+  if ((usage?.ephemeral_1h_input_tokens ?? 0) > 0) return "1h";
+  if ((usage?.ephemeral_5m_input_tokens ?? 0) > 0) return "5m";
+  return undefined;
+}
 
 // fork は transcript に残らないため、送った回数と cache の当たり外れを後から確かめる手段として残す
 async function appendLog($: EngineInterface, entry: Record<string, unknown>) {
@@ -55,6 +66,8 @@ async function appendLog($: EngineInterface, entry: Record<string, unknown>) {
 async function tick($: EngineInterface) {
   const state = await read($, warmth);
   if (state === null || isForking || (await read($, isTurnRunning))) return;
+  // 5 分の有効期間では、エントリを維持するために数分ごとの fork が必要になり、session の放置が長引くと cache を作り直すよりコストが高くなるため、延長しない。
+  if (state.ttl === "5m") return;
 
   const now = await $.clock.now();
   const remaining = state.refreshedAt + CACHE_TTL - now;
@@ -182,6 +195,7 @@ export const register: Register = (on, options) => {
     const origin = e.index === 0 ? pendingOrigin : null;
     if (e.index === 0) pendingOrigin = null;
     const result = yield* next(e);
+    lastWrittenTtl = ttlOf(result.usage) ?? lastWrittenTtl;
     // ファイル操作で応答の表示が遅れないよう、ログの書き込みを待たない。
     if (e.index === 0) void logReturn($, startedAt, origin, result);
     return result;
@@ -202,11 +216,14 @@ export const register: Register = (on, options) => {
 
     const now = await $.clock.now();
     const model = await $.session.model();
+    const previous = await read($, warmth);
     const fresh: Warmth = {
       respondedAt: now,
       // turn の途中で module が読み込み直されると送り始めの時刻が残らないため、終了時刻で代用する
       refreshedAt: lastRequestStartedAt ?? now,
       model,
+      // 有効期間が不明な場合は、Claude Code がサブスクリプションの main conversation で使う 1 時間とみなす。
+      ttl: lastWrittenTtl ?? previous?.ttl ?? "1h",
       forks: 0,
     };
     await update($, warmth, () => fresh);

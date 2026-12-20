@@ -331,3 +331,57 @@ test("放置のあとに戻った turn の最初のリクエストを記録す�
   ).toEqual([[120, "composer", 50_000]]);
   expect(lines().filter((l) => l.kind === "fork").length).toBe(2);
 });
+
+async function turnWith($: Engine, turnId: string) {
+  await $.turn.start({ text: "hi", turnId });
+  const step = $.turn.step({ turnId, index: 0, model: "opus", messageCount: 1 });
+  for await (const _ of step);
+  await step.result;
+  await $.turn.complete({
+    answer: "hello",
+    durationMs: 1,
+    isAborted: false,
+    turnId,
+    reason: "answer",
+  });
+}
+
+function stepUsage(on: On, usages: Record<string, unknown>[]) {
+  on("turn.step", async function* (_, e) {
+    return {
+      turnId: e.turnId,
+      index: e.index,
+      answer: "",
+      toolUses: [],
+      stopReason: "end_turn" as const,
+      usage: { ...HIT, model: "opus", ...(usages.shift() ?? {}) },
+    };
+  });
+}
+
+test("main conversation が 5 分の cache を使う session では fork しない", async ($, on) => {
+  const { clock, forks } = engine(on);
+  stepUsage(on, [
+    { cache_creation_input_tokens: 1000, ephemeral_5m_input_tokens: 1000, ephemeral_1h_input_tokens: 0 },
+  ]);
+  await $.session.start({ cwd: "/", surface: "terminal", isInteractive: true });
+  await turnWith($, "t1");
+
+  await clock.advance(3 * 60 * MINUTE);
+  expect(forks()).toBe(0);
+});
+
+test("cache を読むだけのリクエストは直前に書き込んだ有効期間を引き継ぐ", async ($, on) => {
+  const { clock, forks } = engine(on);
+  stepUsage(on, [
+    { cache_creation_input_tokens: 1000, ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 1000 },
+    {},
+  ]);
+  await $.session.start({ cwd: "/", surface: "terminal", isInteractive: true });
+  await turnWith($, "t1");
+  await clock.advance(10 * MINUTE);
+  await turnWith($, "t2");
+
+  await clock.advance(56 * MINUTE);
+  expect(forks()).toBe(1);
+});

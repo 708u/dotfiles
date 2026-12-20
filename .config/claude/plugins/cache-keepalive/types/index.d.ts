@@ -5,6 +5,8 @@ export type Warmth = {
   refreshedAt: number;
   // respondedAt 時点の model。切り替え後の fork は旧 model の cache にしか当たらない
   model: string;
+  // main thread が書き込んだ cache エントリの有効期間。
+  ttl: "5m" | "1h";
   forks: number;
 };
 
