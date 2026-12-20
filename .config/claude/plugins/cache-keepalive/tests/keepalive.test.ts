@@ -268,3 +268,66 @@ test("precompute の compact では fork を止めない", async ($, on) => {
   await clock.advance(56 * MINUTE);
   expect(forks()).toBe(1);
 });
+
+function logLines(on: On) {
+  const files = new Map<string, string>();
+  on("env.get", () => ({ value: "/home/me" }));
+  on("session.id", () => ({ value: "s1" }));
+  on("fs.exists", (_, e) => ({ value: files.has(e.path) }));
+  on("fs.read", (_, e) => ({ value: files.get(e.path) ?? "" }));
+  on("fs.write", (_, e) => {
+    files.set(e.path, e.text);
+    return { value: undefined };
+  });
+  return () =>
+    (files.get("/home/me/.cache/claude-cache-keepalive/s1.jsonl") ?? "")
+      .trim()
+      .split("\n")
+      .filter((line) => line !== "")
+      .map((line) => JSON.parse(line));
+}
+
+async function returnTurn($: Engine, turnId: string) {
+  await $.prompt.submit({ text: "again", origin: { kind: "composer" } });
+  await $.turn.start({ text: "again", turnId });
+  const step = $.turn.step({ turnId, index: 0, model: "opus", messageCount: 3 });
+  for await (const _ of step);
+  await step.result;
+  await $.turn.complete({
+    answer: "hello",
+    durationMs: 1,
+    isAborted: false,
+    turnId,
+    reason: "answer",
+  });
+}
+
+test("放置のあとに戻った turn の最初のリクエストを記録する", async ($, on) => {
+  const { clock } = engine(on);
+  const lines = logLines(on);
+  on("prompt.submit", (_, e) => ({ text: e.text }));
+  on("turn.step", async function* (_, e) {
+    return {
+      turnId: e.turnId,
+      index: e.index,
+      answer: "",
+      toolUses: [],
+      stopReason: "end_turn" as const,
+      usage: { ...HIT, model: "opus" },
+    };
+  });
+  await respond($);
+
+  await clock.advance(30 * MINUTE);
+  await returnTurn($, "t2");
+  expect(lines().filter((l) => l.kind === "return")).toEqual([]);
+
+  await clock.advance(2 * 60 * MINUTE);
+  await returnTurn($, "t3");
+  expect(
+    lines()
+      .filter((l) => l.kind === "return")
+      .map((l) => [l.minutesSinceResponse, l.origin, l.usage.cache_read_input_tokens]),
+  ).toEqual([[120, "composer", 50_000]]);
+  expect(lines().filter((l) => l.kind === "fork").length).toBe(2);
+});

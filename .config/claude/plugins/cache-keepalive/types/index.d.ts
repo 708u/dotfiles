@@ -10,6 +10,10 @@ export type Warmth = {
 
 declare module "claude-code" {
   interface PluginState {
-    "cache-keepalive": { warmth: Warmth | null; isTurnRunning: boolean };
+    "cache-keepalive": {
+      warmth: Warmth | null;
+      isTurnRunning: boolean;
+      respondedAt: number | null;
+    };
   }
 }

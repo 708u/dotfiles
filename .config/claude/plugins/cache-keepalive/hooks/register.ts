@@ -1,5 +1,5 @@
 import { atom, read, update } from "claude-code";
-import type { EngineInterface, Register } from "claude-code";
+import type { EngineInterface, Register, TurnStepResult } from "claude-code";
 
 import type { Warmth } from "../types";
 
@@ -21,6 +21,11 @@ const isTurnRunning = atom(
   { plugin: "cache-keepalive", key: "isTurnRunning" } as const,
   false,
 );
+// warmth は compact 時と cache miss 時にクリアされるため、再開される turn までに session がアイドル状態だった時間を計測する起点は別に保持する。
+const respondedAt = atom(
+  { plugin: "cache-keepalive", key: "respondedAt" } as const,
+  null,
+);
 
 let lastEditAt = 0;
 let isForking = false;
@@ -28,6 +33,8 @@ let isForking = false;
 let lastRequestStartedAt: number | null = null;
 // 放置がこれを超えたら戻らないと見て止める。fork 1 回の cache read は、model により作り直しの 1/80〜1/20
 let maxIdle = DEFAULT_MAX_IDLE_HOURS * 60 * MINUTE;
+// 次の turn を開始する prompt の発生元である。スケジュールされたタスクやチャネル通知で開始された turn を、人が再開した turn と分けて集計できるようにログに含める。
+let pendingOrigin: string | null = null;
 
 // fork は transcript に残らないため、送った回数と cache の当たり外れを後から確かめる手段として残す
 async function appendLog($: EngineInterface, entry: Record<string, unknown>) {
@@ -63,6 +70,7 @@ async function tick($: EngineInterface) {
     const cacheRead =
       "usage" in reply ? reply.usage.cache_read_input_tokens : 0;
     await appendLog($, {
+      kind: "fork",
       at: new Date(now).toISOString(),
       minutesSinceResponse: Math.round((now - state.respondedAt) / MINUTE),
       forks: state.forks + 1,
@@ -86,6 +94,24 @@ async function tick($: EngineInterface) {
   } finally {
     isForking = false;
   }
+}
+
+// fork が開始されるアイドル時間より前に再開された turn は、cache を延長する効果とは無関係であるため、ログには記録しない。
+async function logReturn(
+  $: EngineInterface,
+  startedAt: number,
+  origin: string | null,
+  result: TurnStepResult,
+) {
+  const at = await read($, respondedAt);
+  if (at === null || startedAt - at < CACHE_TTL - REFRESH_WINDOW) return;
+  await appendLog($, {
+    kind: "return",
+    at: new Date(startedAt).toISOString(),
+    minutesSinceResponse: Math.round((startedAt - at) / MINUTE),
+    origin,
+    usage: result.usage,
+  });
 }
 
 // 打鍵ごとに host への往復を待つと入力の反映が遅れるため、hook は時刻の取得を待たずに next へ渡す
@@ -143,10 +169,22 @@ export const register: Register = (on, options) => {
     return next(e);
   });
 
+  // 実行中の turn に渡された prompt は次の turn を開始しないため、発生元としては扱わない。
+  on("prompt.submit", ($, e, next) => {
+    if (e.turnId === undefined) pendingOrigin = e.origin.kind;
+    return next(e);
+  });
+
   on("turn.step", async function* ($, e, next) {
-    if (e.agentId === undefined && !isForking)
-      lastRequestStartedAt = await $.clock.now();
-    return yield* next(e);
+    if (e.agentId !== undefined || isForking) return yield* next(e);
+    const startedAt = await $.clock.now();
+    lastRequestStartedAt = startedAt;
+    const origin = e.index === 0 ? pendingOrigin : null;
+    if (e.index === 0) pendingOrigin = null;
+    const result = yield* next(e);
+    // ファイル操作で応答の表示が遅れないよう、ログの書き込みを待たない。
+    if (e.index === 0) void logReturn($, startedAt, origin, result);
+    return result;
   });
 
   on("turn.complete", async ($, e, next) => {
@@ -172,6 +210,7 @@ export const register: Register = (on, options) => {
       forks: 0,
     };
     await update($, warmth, () => fresh);
+    await update($, respondedAt, () => now);
     await update($, isTurnRunning, () => false);
     return next(e);
   });
