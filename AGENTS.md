@@ -117,9 +117,15 @@ nix store 経由の二段階 symlink を作成する。
 claude.ai からの同期などツールが書き込む skill は
 `~/.claude/skills` に直接作成され、リポジトリには入らない。
 
+### Claude Code の設定
+
+Claude Code 自身が `settings.json` に書き込むため、このファイルはリンクしない。代わりに、`make apply` が `nix/claude-code.nix` の `claudeCode.settings` で宣言したキーを、jq の `*` で `settings.json` にマージする。オブジェクトはキーごとにマージされ、配列を含むそれ以外の値は宣言した値で置き換えられる。宣言していないキーはそのまま残る。
+
+`permissions.deny` や `hooks` のように、Claude Code が書き込まないキーだけを宣言する。権限プロンプトを承認するたびに増えていく `permissions.allow` や `model` のように、Claude Code が書き込むキーは宣言しない。宣言から削除したキーは `settings.json` に残るため、手動で削除する。
+
 ### Claude Code の plugin
 
-`nix/claude-code.nix` には marketplace と plugin が宣言されている。Claude Code 自身が `settings.json` を書き込むため、`make apply` は宣言された `extraKnownMarketplaces` と `enabledPlugins` を `settings.json` にマージし、有効化されているが未インストールの plugin を claude CLI でインストールする。業務で使う plugin は private flake に宣言されている。
+`nix/claude-code.nix` では marketplace と plugin を宣言し、`claudeCode.settings` の `extraKnownMarketplaces` と `enabledPlugins` に設定する。`make apply` では、有効化されているが未インストールの plugin も claude CLI でインストールする。業務で使う plugin は private flake に宣言されている。
 
 Claude Code は、marketplace がこのリポジトリ内のディレクトリである各 plugin を、そのディレクトリから直接読み込む。ファイルの変更は、`make apply` や `claude plugin update` を実行しなくても、次に開始するセッションで、または実行中のセッションで `/reload-plugins` を実行した後に反映される。別のマシンでは、変更を pull するだけで十分である。
 

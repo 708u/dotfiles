@@ -4,6 +4,7 @@ let
   home = config.home.homeDirectory;
   jq = "${pkgs.jq}/bin/jq";
   timeout = "${pkgs.coreutils}/bin/timeout";
+  jsonFormat = pkgs.formats.json { };
 
   # marketplace がこのリポジトリ内のディレクトリにある plugin。各 marketplace はディレクトリと同じ名前で、その plugin だけを含む。
   localPlugins = {
@@ -24,10 +25,7 @@ let
     (lib.mapAttrsToList (_: file: file.target) config.home.file);
   knownSkills = map (lib.removePrefix ".claude/skills/") skillTargets ++ cfg.unmanagedSkills;
 
-  declared = pkgs.writeText "claude-code-plugins.json" (builtins.toJSON {
-    extraKnownMarketplaces = lib.mapAttrs (_: source: { inherit source; }) cfg.marketplaces;
-    enabledPlugins = cfg.plugins;
-  });
+  declared = jsonFormat.generate "claude-code-settings.json" cfg.settings;
   listFile = name: items: pkgs.writeText name (lib.concatMapStrings (item: "${item}\n") items);
   marketplacesFile = listFile "claude-code-marketplaces.tsv"
     (lib.mapAttrsToList (name: source: "${name}\t${source.repo or source.path or source.url}") cfg.marketplaces);
@@ -46,6 +44,11 @@ in
       type = with lib.types; attrsOf bool;
       default = { };
       description = "settings.json の enabledPlugins に設定する plugin。まだインストールされていない有効な plugin は、activation 時にインストールされる。";
+    };
+    settings = lib.mkOption {
+      type = jsonFormat.type;
+      default = { };
+      description = "settings.json にマージするキー。宣言した値は配列を含め既存の値を置き換えるため、Claude Code 自身が書き込まないキーのみを宣言する。";
     };
     unmanagedSkills = lib.mkOption {
       type = with lib.types; listOf str;
@@ -97,6 +100,11 @@ in
 
       # claude.ai が ~/.claude/skills に同期する skill。
       unmanagedSkills = [ "synced" ];
+
+      settings = {
+        extraKnownMarketplaces = lib.mapAttrs (_: source: { inherit source; }) cfg.marketplaces;
+        enabledPlugins = cfg.plugins;
+      };
     };
 
     # Claude Code 自身が settings.json を書き込むため、ファイルをリンクせずに、宣言したキーをマージする。有効でまだインストールされていない plugin は、claude CLI でインストールする。
@@ -113,7 +121,7 @@ in
         if ${jq} --slurpfile declared ${declared} '. * $declared[0]' "$settings" > "$merged"; then
           cmp -s "$merged" "$settings" || run cp "$merged" "$settings"
         else
-          warnEcho "Claude Code: could not merge the declared plugins into $settings"
+          warnEcho "Claude Code: could not merge the declared settings into $settings"
         fi
         rm -f "$merged"
       else
