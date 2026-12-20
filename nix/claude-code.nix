@@ -104,6 +104,10 @@ in
       settings = {
         extraKnownMarketplaces = lib.mapAttrs (_: source: { inherit source; }) cfg.marketplaces;
         enabledPlugins = cfg.plugins;
+        attribution = {
+          commit = "";
+          pr = "";
+        };
         env.CLAUDE_CODE_FORCE_TERMINAL_IMAGES = "1";
         permissions.deny = [
           "Bash(find:*)"
