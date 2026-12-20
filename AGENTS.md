@@ -121,6 +121,8 @@ claude.ai からの同期などツールが書き込む skill は
 
 `nix/claude-code.nix` には marketplace と plugin が宣言されている。Claude Code 自身が `settings.json` を書き込むため、`make apply` は宣言された `extraKnownMarketplaces` と `enabledPlugins` を `settings.json` にマージし、有効化されているが未インストールの plugin を claude CLI でインストールする。業務で使う plugin は private flake に宣言されている。
 
+Claude Code は、marketplace がこのリポジトリ内のディレクトリである各 plugin を、そのディレクトリから直接読み込む。ファイルの変更は、`make apply` や `claude plugin update` を実行しなくても、次に開始するセッションで、または実行中のセッションで `/reload-plugins` を実行した後に反映される。別のマシンでは、変更を pull するだけで十分である。
+
 `make apply` の最後に、宣言されていない user scope の plugin と、nix が配置していない `~/.claude/skills` 内のエントリが警告として表示される。ツールが書き込む skill を除外するには、`claudeCode.unmanagedSkills` に追加する。
 
 ### herdr-app の設定
