@@ -106,6 +106,9 @@ in
         enabledPlugins = cfg.plugins;
         permissions.deny = [
           "Bash(find:*)"
+          "Bash(git add --all:*)"
+          "Bash(git add -A:*)"
+          "Bash(git add .:*)"
           "Bash(grep:*)"
           "NotebookEdit"
         ];
