@@ -58,7 +58,7 @@ async function tick($: EngineInterface) {
 
   const now = await $.clock.now();
   const remaining = state.refreshedAt + CACHE_TTL - now;
-  // 期限切れ後の fork は prefix を cache なしで送るだけで、延長にならない
+  // エントリの期限が切れた後に fork すると、prefix が cache に再び書き込まれるため、cache を延長するのではなく再構築するのと同じだけのコストがかかる。
   if (remaining <= 0 || remaining > REFRESH_WINDOW) return;
   if (now - state.respondedAt > maxIdle) return;
   if (now - lastEditAt < TYPING_GRACE && remaining > LAST_CHANCE) return;
