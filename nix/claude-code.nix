@@ -104,6 +104,11 @@ in
       settings = {
         extraKnownMarketplaces = lib.mapAttrs (_: source: { inherit source; }) cfg.marketplaces;
         enabledPlugins = cfg.plugins;
+        permissions.deny = [
+          "Bash(find:*)"
+          "Bash(grep:*)"
+          "NotebookEdit"
+        ];
       };
     };
 
