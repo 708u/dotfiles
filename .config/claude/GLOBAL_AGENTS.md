@@ -558,6 +558,14 @@ sleepの時間をバックオフしないこと。常に短い時間を適用し
 
 PR の変化を待つときは、「PR の変化を待つ」に従い、まず `gh event listen` を使用する。
 
+### hc
+
+別の terminal にある Claude Code に slash command を実行させるには、`hc send` ではなく `hc keys` で 1 キーずつ入力する。`hc send` は送信者名を含むタグでテキストを囲むため、Claude Code はそれをメッセージとして受け取り、コマンドとして実行しない。
+
+```bash
+hc keys <terminal> / r e l o a d - p l u g i n s enter
+```
+
 ## 出力の長さ (再掲)
 
 応答と生成文書は要点に絞る。詳細は要求されたときのみ書く。
