@@ -1,5 +1,5 @@
 {
   "name": "focus-board",
   "version": "0.1.0",
-  "description": "圧縮や再開のあとも focus-board の board を更新し続けるよう、board を context に読み込む"
+  "description": "focus-board の board が更新され続けるように、圧縮や再開のあとに board を context へ読み込み、必要な board の更新がないままターンが終わろうとしているときに更新を求める。"
 }

@@ -11,6 +11,28 @@
           }
         ]
       }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "PATH=\"/etc/profiles/per-user/$USER/bin:/run/current-system/sw/bin:$PATH\"; board=\"$HOME/.claude/skills/focus-board/scripts/board.ts\"; if [ -f \"$board\" ] && command -v bun >/dev/null 2>&1; then bun \"$board\" hook; fi; exit 0",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "PATH=\"/etc/profiles/per-user/$USER/bin:/run/current-system/sw/bin:$PATH\"; board=\"$HOME/.claude/skills/focus-board/scripts/board.ts\"; if [ -f \"$board\" ] && command -v bun >/dev/null 2>&1; then bun \"$board\" hook; fi; exit 0",
+            "timeout": 60
+          }
+        ]
+      }
     ]
   }
 }
