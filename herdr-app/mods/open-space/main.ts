@@ -10,10 +10,10 @@ import type { AsyncContext, Color, Context, FocusHandle } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle } from "gpui-base";
 import { exec, hc, run, theme, focused, machines, props, closeOverlay, nextCommand, checking } from "herdr";
 import type { Props } from "gpui-shell";
-import { basename, filterRows, parseRepoList, pinFirst, repoName } from "./repos.js";
+import { LIST_SCRIPT, basename, filterRows, parseRepoList, pinFirst, repoName } from "./repos.js";
 import type { Repo, Row } from "./repos.js";
 import { machineOf, terminalAddress } from "./address.js";
-import { CLAUDE_SCRIPT } from "./claude.js";
+import { claudeArgv } from "./claude.js";
 
 interface Origin {
   machine: string | null;
@@ -36,13 +36,6 @@ interface SpaceNewResult {
 const PRIORITIES = ["P1", "P2", "P3"];
 // NOTE: keep in step with the priority colors the sidebar draws.
 const PRIORITY_COLORS: Record<string, Color> = { P1: "#e06c75", P2: "#e5c07b", P3: "#98c379" };
-
-// Globbing host/owner/repo is much faster than ghq list, which walks the whole root.
-// A linked worktree has a .git file, so only primary checkouts match. The first line
-// carries the root so the caller can find which repository a folder belongs to.
-const LIST_SCRIPT = 'root=$(ghq root 2>/dev/null); [ -n "$root" ] || root="$HOME/ghq"; ' +
-  'printf "#\\t%s\\n" "$root"; ' +
-  'for g in "$root"/*/*/*/.git/; do [ -d "$g" ] || continue; d=${g%/.git/}; printf "%s\\t%s\\n" "$d" "${d#"$root"/}"; done';
 
 export default class OpenSpace extends View {
   declare origin: Origin;
@@ -196,7 +189,7 @@ export default class OpenSpace extends View {
     try {
       // focus false keeps this overlay open until the label is set; the space is shown after.
       // Without --argv, space.new starts the machine's default shell.
-      const argv = this.agent ? ["--argv", JSON.stringify(["sh", "-c", CLAUDE_SCRIPT])] : [];
+      const argv = this.agent ? ["--argv", JSON.stringify(claudeArgv())] : [];
       const r = await exec("herdr-app", ["do", "space.new", "--name", basename(dir), "--folder", dir,
         ...argv, "--machine", machine ?? "", "--focus", "false"]);
       let made: SpaceNewResult = {};

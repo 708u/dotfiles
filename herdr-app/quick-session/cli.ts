@@ -1,0 +1,102 @@
+// What the quick session panel asks for. Answers are JSON on stdout; a failure is one line on stderr.
+//   bun cli.ts state            the defaults, the machines, the repositories of the default machine, and the placeholders
+//   bun cli.ts repos <machine>  the repositories of a machine ("" is this computer)
+//   bun cli.ts start            starts the session described by the JSON on stdin
+import { homedir, hostname } from "node:os";
+import { join } from "node:path";
+import { terminalAddress } from "../mods/open-space/address.ts";
+import { LIST_SCRIPT, parseRepoList } from "../mods/open-space/repos.ts";
+import type { Repo } from "../mods/open-space/repos.ts";
+import { NO_DEFAULTS, findRepo, parseDefaults } from "./defaults.ts";
+import { PLACEHOLDERS } from "./placeholders.ts";
+import { spaceNewArgs } from "./start.ts";
+import type { StartRequest } from "./start.ts";
+
+const HERDR = "/opt/homebrew/bin/herdr-app";
+const HC = Bun.env.QUICK_SESSION_HC ?? "hc";
+
+async function run(...argv: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+  const proc = Bun.spawn(argv, { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const [stdout, stderr] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+  return { code: await proc.exited, stdout, stderr };
+}
+
+const herdrRuns = async () => (await run(HERDR, "status")).code === 0;
+
+// Any hc command starts a stopped core with the environment of its caller, so hc is only used
+// while Herdr, which needs the core itself, is running.
+async function startHerdr() {
+  if (await herdrRuns()) return;
+  await run("/usr/bin/open", "-g", "-b", "dev.herdr.app");
+  for (let i = 0; i < 50; i++) {
+    await Bun.sleep(200);
+    if (await herdrRuns()) return;
+  }
+  throw new Error("Herdr が起動しない");
+}
+
+async function repos(machine: string | null): Promise<Repo[]> {
+  const list = ["sh", "-c", LIST_SCRIPT];
+  const r = await (machine ? run(HC, "exec", "--on", machine, "--timeout", "10", "--", ...list) : run(...list));
+  if (r.code !== 0) throw new Error((machine ?? hostname()) + " の repository を読み込めない");
+  return parseRepoList(r.stdout).repos;
+}
+
+async function machines(): Promise<{ name: string | null; label: string }[]> {
+  const here = { name: null as string | null, label: hostname().replace(/\.local$/, "") };
+  if (!(await herdrRuns())) return [here];
+  const r = await run(HC, "machine", "ls", "--json");
+  if (r.code !== 0) return [here];
+  const list = (JSON.parse(r.stdout) as { machines?: { name: string; temporary: boolean }[] }).machines ?? [];
+  return [here, ...list.filter((m) => !m.temporary).map((m) => ({ name: m.name, label: m.name }))];
+}
+
+async function state() {
+  let defaults = NO_DEFAULTS;
+  let error: string | null = null;
+  try {
+    const file = Bun.file(join(homedir(), ".config/herdr-app/quick-session.json"));
+    defaults = parseDefaults((await file.exists()) ? await file.text() : null);
+  } catch (e) {
+    error = "quick-session.json: " + (e as Error).message;
+  }
+  const [known, list] = await Promise.all([
+    machines(),
+    // Null rather than empty, so the panel keeps the list it has while a machine can't be reached.
+    repos(defaults.machine).catch((e: Error): Repo[] | null => {
+      error ??= e.message;
+      return null;
+    }),
+  ]);
+  // The full name lets the panel find the default on every machine.
+  const repo = defaults.repo && (findRepo(list ?? [], defaults.repo) ?? defaults.repo);
+  return { defaults: { ...defaults, repo }, machines: known, repos: list, placeholders: PLACEHOLDERS, error };
+}
+
+async function start(request: StartRequest) {
+  await startHerdr();
+  const r = await run(HERDR, ...spaceNewArgs(request));
+  let made: { space?: string; terminal?: string; error?: string } = {};
+  try {
+    made = JSON.parse(r.stdout) as typeof made;
+  } catch {}
+  if (r.code !== 0 || !made.space) throw new Error(made.error ?? (r.stderr.trim() || "space.new failed"));
+  if (request.show) {
+    await run(HERDR, "do", "space.select", "--id", made.space);
+    await run("/usr/bin/open", "-b", "dev.herdr.app");
+  }
+  // The session already runs, so a failed label must not make the panel offer to start it again.
+  if (made.terminal) await run(HC, "label", terminalAddress(request.machine, made.terminal), "space.priority=" + request.priority);
+  return made;
+}
+
+const [command, arg] = Bun.argv.slice(2);
+try {
+  if (command === "state") console.log(JSON.stringify(await state()));
+  else if (command === "repos") console.log(JSON.stringify(await repos(arg || null)));
+  else if (command === "start") console.log(JSON.stringify(await start((await Bun.stdin.json()) as StartRequest)));
+  else throw new Error("usage: bun cli.ts state|repos <machine>|start");
+} catch (e) {
+  console.error((e as Error).message);
+  process.exit(1);
+}

@@ -4,6 +4,7 @@
     ./herdr-core.nix
     ./homebrew.nix
     ./macos-defaults.nix
+    ./quick-session.nix
   ];
 
   nixpkgs.config.allowUnfree = true;

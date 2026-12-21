@@ -7,6 +7,13 @@ export type Row =
   | { kind: "repo"; path: string; label: string }
   | { kind: "info" | "error"; label: string };
 
+// Globbing host/owner/repo is much faster than ghq list, which walks the whole root.
+// A linked worktree has a .git file, so only primary checkouts match. The first line
+// carries the root so the caller can find which repository a folder belongs to.
+export const LIST_SCRIPT = 'root=$(ghq root 2>/dev/null); [ -n "$root" ] || root="$HOME/ghq"; ' +
+  'printf "#\\t%s\\n" "$root"; ' +
+  'for g in "$root"/*/*/*/.git/; do [ -d "$g" ] || continue; d=${g%/.git/}; printf "%s\\t%s\\n" "$d" "${d#"$root"/}"; done';
+
 export const basename = (p: string) => p.replace(/\/+$/, "").split("/").pop() || p;
 
 // CSI and OSC sequences, and the other ESC sequences.

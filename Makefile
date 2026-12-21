@@ -30,6 +30,7 @@ herdr-mods: herdr-deps
 
 herdr-check: herdr-deps
 	$(HERDR_BUN) mods.ts check
+	$(HERDR_BUN) x tsc -p quick-session
 
 herdr-lint: herdr-deps
 	$(HERDR_BUN) x oxlint --deny-warnings
