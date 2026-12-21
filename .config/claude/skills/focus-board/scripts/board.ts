@@ -9,7 +9,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { applyOps, emptyBoard, fromJSON, nextRev, summary } from "./ops";
 import type { Board } from "./ops";
-import { hookContext, hookSession, safeKey } from "./session";
+import { hookBoard, hookContext, hookSession, safeKey } from "./session";
 
 const fail = (message: string): never => {
   console.error(message);
@@ -54,10 +54,10 @@ function save(path: string, board: Board) {
 }
 
 // The panel finds the board through these labels on the session's terminal.
-function announce(path: string, rev: number) {
+function announce(path: string, rev: number, quiet = false) {
   if (process.env.FOCUS_BOARD_NO_LABEL === "1") return;
   const terminal = process.env.HC_TERMINAL_ID;
-  const warn = (why: string) => console.error(`警告: ${why}。Focus panel はこの board を見つけられません`);
+  const warn = (why: string) => quiet || console.error(`警告: ${why}。Focus panel はこの board を見つけられません`);
   if (!terminal) return warn("HC_TERMINAL_ID が無いため terminal の label を設定できません");
   const result = spawnSync("hc", ["label", terminal, `focus.path=${path}`, `focus.rev=${rev}`], { encoding: "utf8" });
   if (result.error || result.status !== 0) {
@@ -90,8 +90,12 @@ async function hook() {
     const session = hookSession(await Bun.stdin.text());
     if (!session) return;
     const path = boardPath(() => safeKey(session));
-    const context = hookContext(existsSync(path) ? readFileSync(path, "utf8") : null);
-    if (context) console.log(context);
+    const board = hookBoard(existsSync(path) ? readFileSync(path, "utf8") : null);
+    if (!board) return;
+    // A resumed session may run in another terminal than the one that wrote the board, and the panel
+    // finds the board only through the labels on the session's current terminal.
+    announce(path, board.rev, true);
+    console.log(hookContext(board));
   } catch {}
 }
 

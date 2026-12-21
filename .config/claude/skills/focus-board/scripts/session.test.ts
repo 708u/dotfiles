@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { applyOps, emptyBoard, summary } from "./ops";
-import { HOOK_PREAMBLE, hookContext, hookSession, safeKey } from "./session";
+import { HOOK_PREAMBLE, hookBoard, hookContext, hookSession, safeKey } from "./session";
 
 describe("hookSession", () => {
   test("answers only after a compaction or a resume", () => {
@@ -16,14 +16,21 @@ describe("hookSession", () => {
   });
 });
 
-describe("hookContext", () => {
-  test("puts the instructions before the board as show prints it", () => {
-    const { board } = applyOps(emptyBoard(), [{ op: "board", title: "主題" }, { op: "thread", id: "a", title: "A" }, { op: "card", thread: "a", role: "fact", title: "x" }]);
-    expect(hookContext(JSON.stringify(board))).toBe(`${HOOK_PREAMBLE}\n\n${summary(board, true)}`);
+describe("hookBoard", () => {
+  test("reads the board the session wrote", () => {
+    const { board } = applyOps(emptyBoard(), [{ op: "board", title: "主題" }, { op: "thread", id: "a", title: "A" }]);
+    expect(hookBoard(JSON.stringify(board))).toEqual(board);
   });
 
   test("is null without a readable version 1 board", () => {
-    for (const text of [null, "", "{", JSON.stringify({ version: 2, threads: [] })]) expect(hookContext(text)).toBeNull();
+    for (const text of [null, "", "{", JSON.stringify({ version: 2, threads: [] })]) expect(hookBoard(text)).toBeNull();
+  });
+});
+
+describe("hookContext", () => {
+  test("puts the instructions before the board as show prints it", () => {
+    const { board } = applyOps(emptyBoard(), [{ op: "board", title: "主題" }, { op: "thread", id: "a", title: "A" }, { op: "card", thread: "a", role: "fact", title: "x" }]);
+    expect(hookContext(board)).toBe(`${HOOK_PREAMBLE}\n\n${summary(board, true)}`);
   });
 });
 
