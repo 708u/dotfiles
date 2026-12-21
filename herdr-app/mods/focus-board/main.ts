@@ -385,7 +385,7 @@ export default class Focus extends View {
             cx.notify();
           })
           .child("Reply"))))
-      .when(Boolean(c.note), el => el.child(rich(c.note, `note-${thread.id}-${index}`, t).text_size(12.5).text_color(t.muted)))
+      .when(Boolean(c.note), el => el.child(rich(c.note, `note-${thread.id}-${index}`).text_size(12.5).text_color(t.muted)))
       // The open card's padding and border take 26 px from the body's width.
       .when(Boolean(c.visual), el => el.child(visual(c.visual, { t, width, room: width - 28 - 26, font: settings().font_family as string, key: `${thread.id}-${index}`, figure })));
   }
@@ -543,7 +543,7 @@ export default class Focus extends View {
       .when(live, el => this.bandDragging(el, kind, height))
       .child(v_flex().id(`overview-body-${kind}`).max_h(Math.max(0, cap - BAND_ROW - HANDLE_WIDTH)).overflow_y_scrollbar()
         .px(14).pb(12).gap(10)
-        .child(rich(o.text, "overview-text", t).text_size(14).text_color(t.foreground))
+        .child(rich(o.text, "overview-text").text_size(14).text_color(t.foreground))
         .when(visuals.length > 0, el => el.child((kind === "side" ? h_flex().items_start() : v_flex()).gap(OVERVIEW_GAP).children(visuals))))
       .child(this.bandGrip(kind, t, live));
   }

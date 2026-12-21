@@ -1,11 +1,11 @@
 // The visuals a card can carry. Claude picks a type and fills it; the shape is fixed here.
 import { div, image } from "gpui-kit";
 import type { Color } from "gpui-kit";
-import { v_flex, h_flex, TextView, Link } from "gpui-base";
+import { v_flex, h_flex, TextView } from "gpui-base";
 import type { Visual } from "./state.js";
 import { withAlpha } from "./color.js";
 import { figureSize, viewBox } from "./svg.js";
-import { segments } from "./links.js";
+import { markdownOf, segments } from "./links.js";
 import { FLOW_EDGE_MAX, compareAcross, flowAcross } from "./layout.js";
 
 export type Colors = Record<string, Color>;
@@ -19,20 +19,17 @@ interface Look { t: Colors; width: number; room: number; font: string; key: stri
 export const chip = (label: string, color: Color) => h_flex().h(18).px(6).flex_none().items_center().rounded(5)
   .bg(withAlpha(color, "26")).text_color(color).text_size(10.5).font_semibold().child(label);
 
-// Text that may hold links. Without one it stays a single element; with links, each piece is an element
-// in a row that wraps, and a link opens in the browser.
-export function rich(text: string, id: string, t: Colors) {
+// Text that may hold links. Text with links is drawn as Markdown, so the links sit inside lines that wrap
+// at the width like the rest of the text, and a link opens in the browser.
+export function rich(text: string, id: string) {
   const parts = segments(text);
   if (!parts.some(p => p.url !== undefined)) return div().child(text);
-  return h_flex().flex_wrap().children(parts.map((p, i) => p.url === undefined ? div().child(p.text)
-    // The tooltip goes on a wrapper: a Link has no hover listeners of its own.
-    : div().id(`${id}-link-${i}`).tooltip(p.url)
-      .child(Link.new(`${id}-href-${i}`).href(p.url).text_color(t.accent).underline().cursor_pointer().child(p.text))));
+  return TextView.markdown(id, markdownOf(parts)).raw_html(false);
 }
 
 const bullet = (marker: string, body: string, t: Colors, id: string) => h_flex().gap(6).items_start().text_size(12.5)
   .child(div().flex_none().text_color(t.muted).child(marker))
-  .child(rich(body, id, t).flex_1().min_w(0));
+  .child(rich(body, id).flex_1().min_w(0));
 
 export function visual(v: Visual, { t, width, room, font, key, figure }: Look) {
   const box = (body: string, border: Color) => div().px(8).py(5).rounded(6).border_1().border_color(border).text_size(12.5).child(body);
@@ -65,7 +62,7 @@ export function visual(v: Visual, { t, width, room, font, key, figure }: Look) {
     case "terms":
       return v_flex().gap(6).children(v.items.map(({ term, meaning }, i) => v_flex().gap(1).text_size(12.5)
         .child(div().font_semibold().child(term))
-        .child(rich(meaning, `${key}-meaning-${i}`, t).text_color(t.muted))));
+        .child(rich(meaning, `${key}-meaning-${i}`).text_color(t.muted))));
     case "code":
       // Lines keep their shape and scroll sideways instead of wrapping.
       return v_flex().id(`code-${key}`).p(8).rounded(6).border_1().border_color(t.border).bg(t.raised)
@@ -77,7 +74,7 @@ export function visual(v: Visual, { t, width, room, font, key, figure }: Look) {
         .when(head, el => el.text_size(11.5).font_semibold().text_color(t.muted))
         .when(!head, el => el.text_size(12.5))
         // The heading row is labels, not text to follow, so only the rows below read links.
-        .children(cells.map((cell, j) => (head ? div().child(cell || " ") : rich(cell || " ", `${key}-cell-${i}-${j}`, t))
+        .children(cells.map((cell, j) => (head ? div().child(cell || " ") : rich(cell || " ", `${key}-cell-${i}-${j}`))
           .flex_1().min_w(0).when(!head && j === 0, el => el.font_semibold())));
       return v_flex().rounded(6).border_1().border_color(t.border).overflow_hidden()
         .child(row(v.columns, true, 0))

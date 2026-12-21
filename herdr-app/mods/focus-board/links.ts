@@ -45,3 +45,14 @@ export function segments(text: string): Segment[] {
 }
 
 export const hasLink = (text: string) => segments(text).some(s => s.url !== undefined);
+
+// Every ASCII punctuation character can be escaped in Markdown, so escaping all of them keeps the text
+// from turning into emphasis, lists, headings or HTML.
+const escapeText = (s: string) => s.replace(/[!-/:-@[-`{-~]/g, "\\$&");
+const escapeUrl = (s: string) => s.replace(/[\\()<>]/g, "\\$&");
+
+// The segments as Markdown that shows the same text, with each link inline. A line break stays a line break.
+export const markdownOf = (parts: Segment[]) => parts
+  .map(p => p.url === undefined ? escapeText(p.text) : `[${escapeText(p.text)}](${escapeUrl(p.url)})`)
+  .join("")
+  .replace(/\n/g, "  \n");

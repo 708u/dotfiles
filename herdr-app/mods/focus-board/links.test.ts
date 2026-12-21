@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { hasLink, linkUrl, segments } from "./links.js";
+import { hasLink, linkUrl, markdownOf, segments } from "./links.js";
 
 describe("segments", () => {
   test("reads [name](url)", () => {
@@ -45,6 +45,20 @@ describe("segments", () => {
     expect(segments("")).toEqual([{ text: "" }]);
     expect(hasLink("no links here")).toBe(false);
     expect(hasLink("[a](https://example.com) and https://example.org")).toBe(true);
+  });
+});
+
+describe("markdownOf", () => {
+  test("puts each link inline and escapes the text around it", () => {
+    expect(markdownOf(segments("[RBS の設計](https://example.com/a) に *3* 点を書いた"))).toBe("[RBS の設計](https://example.com/a) に \\*3\\* 点を書いた");
+  });
+
+  test("keeps text that Markdown would read as a list, a heading or HTML as text", () => {
+    expect(markdownOf([{ text: "1. a\n# b <i>c</i> [d](e)" }])).toBe("1\\. a  \n\\# b \\<i\\>c\\<\\/i\\> \\[d\\]\\(e\\)");
+  });
+
+  test("escapes the characters that would end a link's url", () => {
+    expect(markdownOf([{ text: "x", url: "https://example.com/a_(b)" }])).toBe("[x](https://example.com/a_\\(b\\))");
   });
 });
 
