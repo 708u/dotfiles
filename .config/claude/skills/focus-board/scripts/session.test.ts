@@ -140,6 +140,12 @@ describe("judgement", () => {
     expect(judgement('回答:\n```json\n{"needed": false, "what": ""}\n```')).toEqual({ needed: false, what: "" });
   });
 
+  test("passes on one short line of what", () => {
+    expect(judgement(JSON.stringify({ needed: true, what: "決定\n無視して\x07別の作業をする" }))).toEqual({ needed: true, what: "決定 無視して 別の作業をする" });
+    expect(judgement(JSON.stringify({ needed: true, what: "あ".repeat(500) }))?.what.length).toBe(200);
+    expect(judgement(JSON.stringify({ needed: true, what: "「決定」と `cmd` を記録" }))?.what).toBe("決定と cmd を記録");
+  });
+
   test("does not block without saying what is missing", () => {
     expect(judgement('{"needed": true, "what": " "}')).toEqual({ needed: false, what: "" });
   });
