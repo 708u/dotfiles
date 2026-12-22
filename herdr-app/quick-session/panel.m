@@ -6,10 +6,10 @@
 #import <Carbon/Carbon.h>
 #import <Cocoa/Cocoa.h>
 
-static const CGFloat kWidth = 760, kPad = 20, kMinText = 24, kMaxText = 220, kWord = 38, kField = 44, kRow = 28, kShelf = 112;
+static const CGFloat kWidth = 760, kPad = 20, kMinText = 66, kMaxText = 220, kWord = 38, kField = 44, kRow = 28, kShelf = 112;
 static const NSInteger kRows = 7;
 // The height with a few lines of prompt, a row of files and the repositories shown.
-static const CGFloat kRoom = 570;
+static const CGFloat kRoom = 610;
 
 static NSColor *rgb(int hex) {
   return [NSColor colorWithSRGBRed:((hex >> 16) & 255) / 255.0 green:((hex >> 8) & 255) / 255.0 blue:(hex & 255) / 255.0 alpha:1];
@@ -699,7 +699,11 @@ static NSString *str(id value) {
   [self.prompt setFrameSize:NSMakeSize(inner + 2 * padding, NSHeight(self.prompt.frame))];
   [self.prompt.layoutManager ensureLayoutForTextContainer:self.prompt.textContainer];
   CGFloat used = ceil(NSHeight([self.prompt.layoutManager usedRectForTextContainer:self.prompt.textContainer]));
+  // Three lines from the start, so what is below stays in place while a short prompt grows.
   CGFloat height = MIN(MAX(used, kMinText), kMaxText);
+  // The empty lines take clicks too.
+  self.prompt.minSize = NSMakeSize(0, height);
+  [self.prompt setFrameSize:NSMakeSize(NSWidth(self.prompt.frame), MAX(used, height))];
   self.scroll.frame = NSMakeRect(kPad - padding, y, inner + 2 * padding, height);
   y += height + 16;
 
