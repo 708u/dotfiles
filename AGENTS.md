@@ -11,7 +11,7 @@ when working with code in this repository.
 make apply
 
 # hostname が未設定のマシンへの初回適用
-make apply HOST=708uServer
+make bootstrap HOST=708uServer
 
 # apply で既存パッケージを更新しないホストでは、apply に加えて brew、cask、App Store アプリも更新する
 make apply UPGRADE_PACKAGES=1
@@ -157,7 +157,7 @@ alias は上書き・グローバル・関数定義のみ。
 
 ## スクリプト言語
 
-新しいマシンで最初に `make apply` を実行するときに動くスクリプトは、その時点ではまだ bun がインストールされていないため、スクリプトを TypeScript で書いて bun で実行するという global のルールから除外される。
+新しいマシンで最初に `make bootstrap` を実行するときに動くスクリプトは、その時点ではまだ bun がインストールされていないため、スクリプトを TypeScript で書いて bun で実行するという global のルールから除外される。
 
 ## git 運用の例外
 
