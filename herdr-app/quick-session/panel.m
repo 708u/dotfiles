@@ -95,6 +95,7 @@ static NSString *str(id value) {
 
 @interface PromptView : NSTextView
 @property(copy) NSString *placeholder;
+@property(copy) void (^onCompose)(void);
 @end
 
 @implementation PromptView
@@ -118,6 +119,9 @@ static NSString *str(id value) {
 - (void)setMarkedText:(id)text selectedRange:(NSRange)selected replacementRange:(NSRange)replaced {
   [super setMarkedText:text selectedRange:selected replacementRange:replaced];
   self.needsDisplay = YES;
+  // Text that is still being composed is not reported as a change, but it can fill the line too.
+  if (self.onCompose) self.onCompose();
+  [self.inputContext invalidateCharacterCoordinates];
 }
 @end
 
@@ -920,6 +924,9 @@ static NSString *str(id value) {
 
   self.prompt = [[PromptView alloc] initWithFrame:NSMakeRect(0, 0, kWidth - 2 * kPad, kMinText)];
   self.prompt.delegate = self;
+  self.prompt.onCompose = ^{
+    [weak show];
+  };
   self.prompt.placeholder = @"今日は何をしましょう";
   self.prompt.font = [NSFont systemFontOfSize:18];
   self.prompt.textColor = NSColor.whiteColor;
