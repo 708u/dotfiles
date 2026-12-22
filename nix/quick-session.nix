@@ -14,6 +14,9 @@ let
   '';
 in
 {
+  # herdr-app mod は PATH から `quick-session --open` を実行する
+  environment.systemPackages = [ panel ];
+
   launchd.user.agents.quick-session.serviceConfig = {
     ProgramArguments = [
       "${panel}/bin/quick-session"

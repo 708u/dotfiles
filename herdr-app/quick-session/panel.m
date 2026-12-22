@@ -1,13 +1,16 @@
 // A small panel that opens at the mouse pointer on Option + Space, over whichever app is in use,
 // and starts a Claude Code session in Herdr with what is typed. Under the prompt, each choice has a
 // column of its own with its key below it, so changing one moves nothing else.
-//   quick-session <command> [args...]   the command that runs cli.ts
+//   quick-session <command> [args...]        the command that runs cli.ts
+//   quick-session --open <machine> <folder>  opens the running panel on the folder's repository, for a key in Herdr
 // The hotkey is RegisterEventHotKey: it sees every keyboard and needs no privacy permission.
 #import <Carbon/Carbon.h>
 #import <Cocoa/Cocoa.h>
 
 static const CGFloat kWidth = 760, kPad = 20, kMinText = 66, kMaxText = 220, kWord = 38, kField = 44, kRow = 28, kShelf = 112;
 static const NSInteger kRows = 7;
+// Where the running panel listens for --open.
+#define PORT CFSTR("dev.708u.quick-session")
 // The height with a few lines of prompt, a row of files and the repositories shown.
 static const CGFloat kRoom = 610;
 
@@ -362,6 +365,10 @@ static NSString *str(id value) {
 @property BOOL searching, commandHeld;
 // The repository to go back to when the search is left with Esc.
 @property NSString *before;
+// The machine and folder the panel was opened from in Herdr; nil when the hotkey opened it.
+@property NSDictionary *origin;
+// The origin whose repository is still being looked up.
+@property NSDictionary *locating;
 
 @property NSDictionary *defaults;
 @property NSArray<NSDictionary *> *machines;
@@ -414,8 +421,8 @@ static NSString *str(id value) {
     self.defaults = state[@"defaults"];
     self.machines = state[@"machines"];
     self.placeholders = state[@"placeholders"];
-    if ([state[@"repos"] isKindOfClass:NSArray.class]) self.repos[str(self.defaults[@"machine"])] = state[@"repos"];
-    if (first) [self selectDefaults];
+    [self keep:state[@"repos"] of:str(self.defaults[@"machine"])];
+    if (first && !self.origin) [self selectDefaults];
     if (state[@"error"] != NSNull.null) [self showError:state[@"error"]];
     [self show];
   }];
@@ -424,8 +431,35 @@ static NSString *str(id value) {
 - (void)loadRepos {
   NSString *machine = self.machine;
   [self run:@[ @"repos", machine ] input:nil done:^(NSArray *list, NSString *error) {
-    if (list) self.repos[machine] = list;
+    [self keep:list of:machine];
     if (error && [machine isEqual:self.machine]) [self showError:error];
+    [self show];
+  }];
+}
+
+- (void)keep:(id)list of:(NSString *)machine {
+  if (![list isKindOfClass:NSArray.class]) return;
+  self.repos[machine] = list;
+  // A search that was opened before the list came has nothing to show yet.
+  if (self.searching && [machine isEqual:self.machine] && !self.list.rows.count) [self match];
+}
+
+// Selects the machine at once and the repository when it is known; a folder outside of every
+// repository gets the default one.
+- (void)locate:(NSDictionary *)origin {
+  self.locating = origin;
+  self.machine = str(origin[@"machine"]);
+  self.repo = @"";
+  [self run:@[ @"origin", self.machine, str(origin[@"folder"]) ] input:nil done:^(NSDictionary *found, NSString *error) {
+    // Not after another repository was picked, or the panel was opened anew.
+    if (self.locating == origin) {
+      self.locating = nil;
+      NSString *repo = str(found[@"repo"]).length ? found[@"repo"] : str(self.defaults[@"repo"]);
+      if (self.searching) self.before = repo;
+      if (!self.searching || !self.list.rows.count) self.repo = repo;
+      if (error) [self showError:error];
+    }
+    [self keep:found[@"repos"] of:str(origin[@"machine"])];
     [self show];
   }];
 }
@@ -488,6 +522,7 @@ static NSString *str(id value) {
 
 - (void)closeSearch:(BOOL)keep {
   if (!keep) self.repo = self.before;
+  else if (self.list.rows.count) self.locating = nil;
   self.searching = NO;
   [self showError:nil];
   [self.panel makeFirstResponder:self.prompt];
@@ -642,7 +677,7 @@ static NSString *str(id value) {
   NSString *typed = [self.prompt.string stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
   NSMutableArray<NSDictionary *> *sent = [NSMutableArray new];
   for (Preview *file in files) [sent addObject:@{@"path" : file.path, @"temporary" : @(file.temporary)}];
-  if (!self.repos[self.machine]) return [self showError:@"repository の一覧を読み込んでいます。少し待ってからもう一度押してください"];
+  if (!self.repos[self.machine] || self.locating) return [self showError:@"repository の一覧を読み込んでいます。少し待ってからもう一度押してください"];
   if (!path) return [self showError:self.repo.length ? [NSString stringWithFormat:@"%@ に %@ がありません。⌘R で選んでください", self.machineLabel, self.repo] : @"⌘R で repository を選んでください"];
   if (!self.agent && (typed.length || files.count)) return [self showError:@"shell には文章やファイルを渡せません。⇧⇥ で Claude Code に切り替えてください"];
   NSDictionary *request = @{
@@ -719,7 +754,7 @@ static NSString *str(id value) {
   }
   if (self.files.count) y += kShelf + 14;
 
-  BOOL missing = self.repos[self.machine] && !self.path;
+  BOOL missing = self.repos[self.machine] && !self.locating && !self.path;
   self.repoWord.color = missing ? ERROR : INK;
   [self put:self.repoWord text:self.repo.length ? self.repo.lastPathComponent : @"repository" x:kPad y:y width:250];
   [self put:self.machineWord text:self.machineLabel x:kPad + 264 y:y width:140];
@@ -733,7 +768,7 @@ static NSString *str(id value) {
     [self put:word text:word.text x:kPad + 536 + i * 28 y:y width:24];
   }
   self.startWord.key = self.commandHeld ? @"⌘⏎" : @"⏎";
-  [self put:self.startWord text:self.commandHeld ? @"始めて開く" : @"始める" x:kWidth - kPad - 74 y:y width:74];
+  [self put:self.startWord text:self.shows ? @"始めて開く" : @"始める" x:kWidth - kPad - 74 y:y width:74];
   // An error takes the line of the keys, so it moves nothing.
   self.errorLine.hidden = self.errorLine.stringValue.length == 0;
   self.errorLine.frame = NSMakeRect(kPad - 2, y + 21, inner + 4, 18);
@@ -794,7 +829,11 @@ static NSString *str(id value) {
   [self nextPlaceholder:NSDate.date];
   if (self.searching) self.repo = self.before;
   // A prompt that was not sent stays with its choices, and so does a panel that is still open.
-  if (self.prompt.string.length == 0 && !self.files.count && !self.panel.visible) [self selectDefaults];
+  if (self.prompt.string.length == 0 && !self.files.count && !self.panel.visible) {
+    [self selectDefaults];
+    self.locating = nil;
+    if (self.origin) [self locate:self.origin];
+  }
   self.searching = self.commandHeld = NO;
   [self showError:nil];
   // Just below the pointer, with the start of the text near it. There is room for the search from the
@@ -824,8 +863,20 @@ static NSString *str(id value) {
 
 // A panel left open behind another app's keyboard comes to the pointer instead of closing.
 - (void)toggle {
-  if (self.panel.visible && self.panel.keyWindow) [self close];
-  else [self open];
+  if (self.panel.visible && self.panel.keyWindow) return [self close];
+  self.origin = nil;
+  [self open];
+}
+
+- (void)openFrom:(NSDictionary *)origin {
+  self.origin = origin;
+  [self open];
+}
+
+// From Herdr the new session is shown, and Command leaves it in the background; from any other app
+// it is the other way around.
+- (BOOL)shows {
+  return self.commandHeld != (self.origin != nil);
 }
 
 // The panel stays open, so that files can be fetched from other apps. The release of a key that
@@ -845,7 +896,7 @@ static NSString *str(id value) {
 - (BOOL)textView:(NSTextView *)view doCommandBySelector:(SEL)selector {
   (void)view;
   if (selector == @selector(insertNewline:)) {
-    [self start:NO];
+    [self start:self.origin != nil];
   } else if (selector == @selector(insertTab:)) {
     [self nextMachine];
   } else if (selector == @selector(insertBacktab:)) {
@@ -874,7 +925,7 @@ static NSString *str(id value) {
   if (paste && typing == self.prompt && [self paste:NSPasteboard.generalPasteboard]) return YES;
   if (flags == (NSEventModifierFlagCommand | NSEventModifierFlagShift) && [key isEqual:@"z"]) [typing.undoManager redo];
   else if (flags != NSEventModifierFlagCommand) return NO;
-  else if ([key isEqual:@"\r"] && !typing.hasMarkedText && !self.searching) [self start:YES];
+  else if ([key isEqual:@"\r"] && !typing.hasMarkedText && !self.searching) [self start:self.origin == nil];
   else if ([key isEqual:@"r"]) self.searching ? [self closeSearch:YES] : [self openSearch:0];
   else if ([@[ @"1", @"2", @"3" ] containsObject:key]) [self choosePriority:key.integerValue - 1];
   else if ([key isEqual:@"a"]) [typing selectAll:nil];
@@ -882,7 +933,7 @@ static NSString *str(id value) {
   else if ([key isEqual:@"x"]) [typing cut:nil];
   else if ([key isEqual:@"v"]) [typing pasteAsPlainText:nil];
   else if ([key isEqual:@"z"]) [typing.undoManager undo];
-  else if ([key isEqual:@"w"]) [self close];
+  else if ([key isEqual:@"w"] || (self.origin && [key isEqual:@"n"])) [self close];
   else return NO;
   return YES;
 }
@@ -960,7 +1011,7 @@ static NSString *str(id value) {
   self.repoWord = [self word:@"" key:@"↑↓" action:^{ weak.searching ? [weak closeSearch:YES] : [weak openSearch:0]; }];
   self.machineWord = [self word:@"" key:@"⇥" action:^{ [weak nextMachine]; }];
   self.agentWord = [self word:@"" key:@"⇧⇥" action:^{ [weak toggleAgent]; }];
-  self.startWord = [self word:@"" key:@"⏎" action:^{ [weak start:weak.commandHeld]; }];
+  self.startWord = [self word:@"" key:@"⏎" action:^{ [weak start:weak.shows]; }];
   self.startWord.color = ACCENT;
   self.startWord.strong = YES;
   self.startWord.right = YES;
@@ -1003,6 +1054,14 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
   return noErr;
 }
 
+static CFDataRef asked(CFMessagePortRef port, SInt32 message, CFDataRef data, void *app) {
+  (void)port;
+  (void)message;
+  id origin = data ? [NSJSONSerialization JSONObjectWithData:(__bridge NSData *)data options:0 error:nil] : nil;
+  if ([origin isKindOfClass:NSDictionary.class]) [(__bridge App *)app openFrom:origin];
+  return NULL;
+}
+
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
   (void)notification;
   [self build];
@@ -1016,18 +1075,35 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *app) {
     fprintf(stderr, "cannot register the hotkey: %d\n", (int)status);
     exit(1);
   }
+  CFMessagePortContext context = {0, (__bridge void *)self, NULL, NULL, NULL};
+  CFMessagePortRef port = CFMessagePortCreateLocal(NULL, PORT, asked, &context, NULL);
+  if (!port) {
+    fprintf(stderr, "cannot listen for --open\n");
+    exit(1);
+  }
+  CFRunLoopAddSource(CFRunLoopGetMain(), CFMessagePortCreateRunLoopSource(NULL, port, 0), kCFRunLoopCommonModes);
 }
 
 @end
 
+static int askToOpen(NSString *machine, NSString *folder) {
+  NSData *origin = [NSJSONSerialization dataWithJSONObject:@{@"machine" : machine, @"folder" : folder} options:0 error:nil];
+  CFMessagePortRef port = CFMessagePortCreateRemote(NULL, PORT);
+  if (port && CFMessagePortSendRequest(port, 0, (__bridge CFDataRef)origin, 1, 0, NULL, NULL) == kCFMessagePortSuccess) return 0;
+  fprintf(stderr, "quick session のパネルが起動していない\n");
+  return 1;
+}
+
 int main(int argc, char **argv) {
   @autoreleasepool {
-    if (argc < 2) {
-      fprintf(stderr, "usage: %s <command> [args...]\n", argv[0]);
+    NSArray<NSString *> *arguments = NSProcessInfo.processInfo.arguments;
+    BOOL opens = argc > 1 && [arguments[1] isEqual:@"--open"];
+    if (argc < 2 || (opens && argc != 4)) {
+      fprintf(stderr, "usage: %s <command> [args...]\n       %s --open <machine> <folder>\n", argv[0], argv[0]);
       return 2;
     }
+    if (opens) return askToOpen(arguments[2], arguments[3]);
     App *app = [App new];
-    NSArray<NSString *> *arguments = NSProcessInfo.processInfo.arguments;
     app.command = [arguments subarrayWithRange:NSMakeRange(1, arguments.count - 1)];
     NSApplication *application = NSApplication.sharedApplication;
     application.activationPolicy = NSApplicationActivationPolicyAccessory;

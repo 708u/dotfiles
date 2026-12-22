@@ -1,12 +1,13 @@
 // What the quick session panel asks for. Answers are JSON on stdout; a failure is one line on stderr.
 //   bun cli.ts state            the defaults, the machines, the repositories of the default machine, and the placeholders
 //   bun cli.ts repos <machine>  the repositories of a machine ("" is this computer)
+//   bun cli.ts origin <machine> <folder>  the repositories of a machine, and the one the folder belongs to
 //   bun cli.ts start            starts the session described by the JSON on stdin
 import { rm } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { terminalAddress } from "../mods/open-space/address.ts";
-import { LIST_SCRIPT, basename, parseRepoList } from "../mods/open-space/repos.ts";
+import { LIST_SCRIPT, basename, parseRepoList, repoName } from "../mods/open-space/repos.ts";
 import type { Repo } from "../mods/open-space/repos.ts";
 import { NO_DEFAULTS, findRepo, parseDefaults } from "./defaults.ts";
 import { PART, RECEIVE_SCRIPT, deliveredName, mentionable, withMentions } from "./files.ts";
@@ -41,11 +42,25 @@ async function startHerdr() {
   throw new Error("Herdr が起動しない");
 }
 
-async function repos(machine: string | null): Promise<Repo[]> {
-  const list = ["sh", "-c", LIST_SCRIPT];
-  const r = await (machine ? run(HC, "exec", "--on", machine, "--timeout", "10", "--", ...list) : run(...list));
+const runOn = (machine: string | null, ...argv: string[]) =>
+  machine ? run(HC, "exec", "--on", machine, "--timeout", "10", "--", ...argv) : run(...argv);
+
+async function listed(machine: string | null): Promise<{ root: string | null; repos: Repo[] }> {
+  const r = await runOn(machine, "sh", "-c", LIST_SCRIPT);
   if (r.code !== 0) throw new Error((machine ?? hostname()) + " の repository を読み込めない");
-  return parseRepoList(r.stdout).repos;
+  return parseRepoList(r.stdout);
+}
+
+const repos = async (machine: string | null) => (await listed(machine)).repos;
+
+// A linked worktree or a subfolder belongs to the repository that holds its .git directory.
+async function origin(machine: string | null, folder: string | null): Promise<{ repos: Repo[]; repo: string | null }> {
+  const [list, git] = await Promise.all([
+    listed(machine),
+    folder ? runOn(machine, "git", "-C", folder, "rev-parse", "--path-format=absolute", "--git-common-dir") : null,
+  ]);
+  const name = git?.code === 0 && list.root ? repoName(git.stdout, list.root) : null;
+  return { repos: list.repos, repo: list.repos.find((r) => r.name === name)?.name ?? null };
 }
 
 async function machines(): Promise<{ name: string | null; label: string }[]> {
@@ -116,12 +131,13 @@ async function start(request: StartRequest) {
   return made;
 }
 
-const [command, arg] = Bun.argv.slice(2);
+const [command, arg, folder] = Bun.argv.slice(2);
 try {
   if (command === "state") console.log(JSON.stringify(await state()));
   else if (command === "repos") console.log(JSON.stringify(await repos(arg || null)));
+  else if (command === "origin") console.log(JSON.stringify(await origin(arg || null, folder || null)));
   else if (command === "start") console.log(JSON.stringify(await start((await Bun.stdin.json()) as StartRequest)));
-  else throw new Error("usage: bun cli.ts state|repos <machine>|start");
+  else throw new Error("usage: bun cli.ts state|repos <machine>|origin <machine> <folder>|start");
 } catch (e) {
   console.error((e as Error).message);
   process.exit(1);

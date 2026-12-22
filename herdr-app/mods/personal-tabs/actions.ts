@@ -88,6 +88,12 @@ async function zoetrope(t: Target) {
   await zoomedPane(t, ["zoe", "--provider", "claude", "--follow", transcript]);
 }
 
+// The panel is an app of its own, so it takes pasted images and is the same one Option + Space opens.
+async function quickSession(t: Target) {
+  const r = await exec("quick-session", ["--open", t.space?.machine ?? "", t.cwd ?? ""]);
+  if (r.code !== 0) throw new Error(r.stderr.trim() || "quick-session failed");
+}
+
 // A space's priority is the highest space.priority among its terminals, so every terminal gets the same value.
 async function setPriority(t: Target, value: string | null) {
   const s = t.space;
@@ -262,6 +268,7 @@ const ACTIONS: Record<string, (t: Target, cx: AsyncContext) => unknown> = {
   "split-down": (t, cx) => splitEven(t, "down", cx),
   yazi,
   zoetrope,
+  "quick-session": quickSession,
   "priority-none": (t) => setPriority(t, null),
   ...Object.fromEntries(PRIORITIES.map((p) => ["priority-" + p.toLowerCase(), (t: Target) => setPriority(t, p)] as const)),
 };

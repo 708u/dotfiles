@@ -58,11 +58,8 @@
     },
     {
       "title": "Open space from repository",
-      "command": "mod.open",
-      "args": {
-        "name": "open-space"
-      },
-      "words": "new space repo ghq"
+      "command": "personal-tabs.quick-session",
+      "words": "new space repo ghq session prompt claude"
     }
   ]
 }
