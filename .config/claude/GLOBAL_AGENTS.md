@@ -261,26 +261,6 @@ commit は、読み手が差分と message を照らし合わせて確認する�
 
 ## コード編集
 
-### 実装作業のsubagent委譲（Fable 5のみ）
-
-main sessionのmodelがFable 5のときのみ有効。それ以外のmodelでは通常どおり自分で実装する。
-
-コードの実装作業（ファイル編集、commit、push、PR作成）は自分で直接行わず、`model: "opus"` を指定したsubagentに委譲する。
-
-- 委譲するのは実装作業のみ。調査、設計、方針決定、subagentへの指示書作成はmain sessionで行う
-- subagentには背景、変更内容、検証方法、完了条件を具体的に指示する
-- PR作成を含む場合は github-pr-creator agent を `model: "opus"` で起動する
-
-例外:
-
-- commit と push だけの作業は main session が直接行う。判断の介在しない作業に subagent の起動コストが見合わない
-- 資格情報の値を含むファイルは main session が Write で直接書く。値を含む指示文は auto mode の classifier が拒否する。subagent には、作成済みで編集不要・内容を出力しないことを伝える
-
-理由:
-
-- 実装品質の高い model に実装を任せる
-- main sessionのcontextを調査・レビューに残せる
-
 ### テストコード修正時
 
 - 修正したテストコードは必ず再実行して、テストが通ることを確認する
