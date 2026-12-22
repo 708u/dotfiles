@@ -1,6 +1,8 @@
 // A small panel that opens at the mouse pointer on Option + Space, over whichever app is in use,
 // and starts a Claude Code session in Herdr with what is typed. Under the prompt, each choice has a
 // column of its own with its key below it, so changing one moves nothing else.
+// A key in Herdr opens the same panel as one of Herdr's dialogs: in the middle of its window, and
+// drawn like them.
 //   quick-session <command> [args...]        the command that runs cli.ts
 //   quick-session --open <machine> <folder>  opens the running panel on the folder's repository, for a key in Herdr
 // The hotkey is RegisterEventHotKey: it sees every keyboard and needs no privacy permission.
@@ -14,6 +16,11 @@ static const NSInteger kRows = 7;
 // The height with a few lines of prompt, a row of files and the repositories shown.
 static const CGFloat kRoom = 610;
 
+// Whether the panel is drawn as a dialog of Herdr. There is one panel, so its views share this.
+static BOOL inHerdr = NO;
+// NOTE: the width, padding and field heights of the dialogs in herdr-app/mods.
+static const CGFloat kDialogWidth = 820, kDialogPad = 18, kDialogText = 60, kDialogField = 36, kChip = 26, kButton = 32;
+
 static NSColor *rgb(int hex) {
   return [NSColor colorWithSRGBRed:((hex >> 16) & 255) / 255.0 green:((hex >> 8) & 255) / 255.0 blue:(hex & 255) / 255.0 alpha:1];
 }
@@ -26,6 +33,17 @@ static NSColor *rgb(int hex) {
 #define DIM rgb(0x555d6d)
 #define ACCENT rgb(0xffcc66)
 #define ERROR rgb(0xff6666)
+// NOTE: more of the same theme, for the dialog; those it leaves out are Herdr's own defaults.
+#define PAPER rgb(0x242936)
+#define LINE rgb(0x171b24)
+#define TEXT rgb(0xeeeeef)
+#define SOLID_INK rgb(0x111215)
+
+// Herdr's interface font comes with the app, not with macOS, so it is registered at start.
+static NSFont *face(CGFloat size, NSFontWeight weight) {
+  NSString *name = weight >= NSFontWeightSemibold ? @"Geist-SemiBold" : @"Geist-Regular";
+  return (inHerdr ? [NSFont fontWithName:name size:size] : nil) ?: [NSFont systemFontOfSize:size weight:weight];
+}
 
 static NSDictionary *style(NSFont *font, NSColor *color) {
   NSMutableParagraphStyle *line = [NSMutableParagraphStyle new];
@@ -61,6 +79,8 @@ static NSString *str(id value) {
 @interface Back : NSView
 @property(copy) BOOL (^onDrop)(NSPasteboard *);
 @property(nonatomic) BOOL aimed;
+// The boxes a dialog draws around its fields. The search has one, and the keyboard, only while it is open.
+@property NSRect promptBox, searchBox;
 @end
 
 @implementation Back
@@ -69,10 +89,22 @@ static NSString *str(id value) {
 }
 - (void)drawRect:(NSRect)rect {
   (void)rect;
-  NSBezierPath *shape = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 0.5, 0.5) xRadius:14 yRadius:14];
+  CGFloat radius = inHerdr ? 8 : 14;
+  NSBezierPath *shape = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 0.5, 0.5) xRadius:radius yRadius:radius];
   [BACK setFill];
   [shape fill];
-  [(self.aimed ? ACCENT : EDGE) setStroke];
+  [(self.aimed ? ACCENT : inHerdr ? LINE : EDGE) setStroke];
+  [shape stroke];
+  if (!inHerdr) return;
+  BOOL searching = !NSIsEmptyRect(self.searchBox);
+  [self box:self.promptBox focused:!searching];
+  if (searching) [self box:self.searchBox focused:YES];
+}
+- (void)box:(NSRect)box focused:(BOOL)focused {
+  NSBezierPath *shape = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(box, 0.5, 0.5) xRadius:9 yRadius:9];
+  [PAPER setFill];
+  [shape fill];
+  [(focused ? ACCENT : PAPER) setStroke];
   [shape stroke];
 }
 - (void)setAimed:(BOOL)aimed {
@@ -105,7 +137,7 @@ static NSString *str(id value) {
 - (void)drawRect:(NSRect)rect {
   [super drawRect:rect];
   if (self.string.length > 0 || self.hasMarkedText) return;
-  [self.placeholder drawAtPoint:NSMakePoint(self.textContainer.lineFragmentPadding, 0) withAttributes:style(self.font, DIM)];
+  [self.placeholder drawAtPoint:NSMakePoint(self.textContainer.lineFragmentPadding, 0) withAttributes:style(self.font, inHerdr ? MUTED : DIM)];
 }
 // Handled here because an input method can pass the command on later, when the modifiers of the
 // key press can no longer be read from the current event.
@@ -176,7 +208,7 @@ static NSString *str(id value) {
     [NSGraphicsContext restoreGraphicsState];
   } else {
     [self.picture drawInRect:NSMakeRect(14, (kShelf - 48) / 2, 48, 48) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
-    [self.name drawInRect:NSMakeRect(74, (kShelf - 18) / 2, NSWidth(self.bounds) - 86, 18) withAttributes:style([NSFont systemFontOfSize:13], INK)];
+    [self.name drawInRect:NSMakeRect(74, (kShelf - 18) / 2, NSWidth(self.bounds) - 86, 18) withAttributes:style(face(13, NSFontWeightRegular), inHerdr ? TEXT : INK)];
   }
   [EDGE setStroke];
   [shape stroke];
@@ -236,6 +268,10 @@ static NSString *str(id value) {
 @property(nonatomic, copy) NSString *text, *key;
 @property(nonatomic) NSColor *color;
 @property(nonatomic) BOOL strong, right, keyHidden;
+// Set in a dialog, where a choice is a chip and an action is a button.
+@property(nonatomic) NSColor *fill, *edge;
+@property(nonatomic) BOOL centered;
+@property(nonatomic) CGFloat size;
 @property(copy) void (^action)(void);
 @property BOOL hovered;
 @end
@@ -245,14 +281,28 @@ static NSString *str(id value) {
   return YES;
 }
 - (NSFont *)font {
-  return [NSFont systemFontOfSize:14 weight:self.strong ? NSFontWeightSemibold : NSFontWeightRegular];
+  return face(self.size ?: 14, self.strong ? NSFontWeightSemibold : NSFontWeightRegular);
 }
 - (void)draw:(NSString *)string at:(CGFloat)y with:(NSDictionary *)attributes {
   CGFloat used = MIN(ceil([string sizeWithAttributes:attributes].width), NSWidth(self.bounds));
   [string drawInRect:NSMakeRect(self.right ? NSWidth(self.bounds) - used : 0, y, used, 20) withAttributes:attributes];
 }
+- (void)drawChip {
+  NSBezierPath *shape = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 0.5, 0.5) xRadius:7 yRadius:7];
+  if (self.fill) {
+    [(self.hovered ? [self.fill blendedColorWithFraction:0.12 ofColor:self.color] : self.fill) setFill];
+    [shape fill];
+  }
+  [self.edge setStroke];
+  [shape stroke];
+  NSDictionary *attributes = style(self.font, self.color);
+  NSSize text = [self.text sizeWithAttributes:attributes];
+  CGFloat room = NSWidth(self.bounds) - (self.centered ? 8 : 20), used = MIN(ceil(text.width), room);
+  [self.text drawInRect:NSMakeRect(self.centered ? (NSWidth(self.bounds) - used) / 2 : 10, (NSHeight(self.bounds) - text.height) / 2, used, text.height) withAttributes:attributes];
+}
 - (void)drawRect:(NSRect)rect {
   (void)rect;
+  if (self.edge) return [self drawChip];
   [self draw:self.text at:0 with:style(self.font, self.hovered ? NSColor.whiteColor : self.color)];
   if (!self.keyHidden) [self draw:self.key at:22 with:style([NSFont systemFontOfSize:10.5], MUTED)];
 }
@@ -311,7 +361,7 @@ static NSString *str(id value) {
 }
 - (void)drawRect:(NSRect)rect {
   (void)rect;
-  NSFont *font = [NSFont systemFontOfSize:13];
+  NSFont *font = face(13, NSFontWeightRegular);
   if (self.rows.count == 0) return [@"一致する repository がありません" drawAtPoint:NSMakePoint(10, 6) withAttributes:style(font, MUTED)];
   for (NSInteger i = self.top; i < MIN(self.top + kRows, (NSInteger)self.rows.count); i++) {
     NSRect row = NSMakeRect(0, (i - self.top) * kRow, NSWidth(self.bounds), kRow);
@@ -323,7 +373,7 @@ static NSString *str(id value) {
     NSString *owner = parts.count > 1 ? parts[parts.count - 2] : @"";
     CGFloat side = ceil([owner sizeWithAttributes:style(font, MUTED)].width);
     [owner drawAtPoint:NSMakePoint(NSMaxX(row) - 10 - side, NSMinY(row) + 6) withAttributes:style(font, MUTED)];
-    [parts.lastObject drawInRect:NSMakeRect(10, NSMinY(row) + 6, NSWidth(row) - side - 40, 18) withAttributes:style(font, i == self.at ? NSColor.whiteColor : INK)];
+    [parts.lastObject drawInRect:NSMakeRect(10, NSMinY(row) + 6, NSWidth(row) - side - 40, 18) withAttributes:style(font, inHerdr ? TEXT : i == self.at ? NSColor.whiteColor : INK)];
   }
 }
 - (void)updateTrackingAreas {
@@ -361,6 +411,9 @@ static NSString *str(id value) {
 @property Word *machineWord, *repoWord, *agentWord, *startWord;
 @property NSArray<Word *> *priorityWords;
 @property NSTextField *errorLine, *search;
+// Only in a dialog.
+@property NSTextField *title, *hint;
+@property Word *escWord;
 @property List *list;
 @property BOOL searching, commandHeld;
 // The repository to go back to when the search is left with Esc.
@@ -728,42 +781,74 @@ static NSString *str(id value) {
 // Fills in the choices and lays everything out. Only the prompt and the search change the height, and
 // the panel grows downwards: its top edge stays where it opened.
 - (void)show {
+  CGFloat y = inHerdr ? [self layDialog] : [self layPanel];
+  NSRect frame = self.panel.frame;
+  frame.origin.y = NSMaxY(frame) - y;
+  frame.size = NSMakeSize(self.width, y);
+  [self.panel setFrame:[self fit:frame near:NSMakePoint(NSMidX(frame), NSMaxY(frame) - 1)] display:YES];
+  self.panel.contentView.needsDisplay = YES;
+  [self.panel invalidateShadow];
+}
+
+- (CGFloat)width {
+  return inHerdr ? kDialogWidth : kWidth;
+}
+
+// Lays out the prompt and gives the height it takes.
+- (CGFloat)layPromptAt:(NSPoint)at width:(CGFloat)inner least:(CGFloat)least {
   // The text view pads its lines, so it starts that much further left to line up with the choices.
-  CGFloat padding = self.prompt.textContainer.lineFragmentPadding, inner = kWidth - 2 * kPad, y = kPad - 2;
+  CGFloat padding = self.prompt.textContainer.lineFragmentPadding;
   // Set here rather than by autoresizing, which makes it twice as wide when built with an older SDK.
   [self.prompt setFrameSize:NSMakeSize(inner + 2 * padding, NSHeight(self.prompt.frame))];
   [self.prompt.layoutManager ensureLayoutForTextContainer:self.prompt.textContainer];
   CGFloat used = ceil(NSHeight([self.prompt.layoutManager usedRectForTextContainer:self.prompt.textContainer]));
   // Three lines from the start, so what is below stays in place while a short prompt grows.
-  CGFloat height = MIN(MAX(used, kMinText), kMaxText);
+  CGFloat height = MIN(MAX(used, least), kMaxText);
   // The empty lines take clicks too.
   self.prompt.minSize = NSMakeSize(0, height);
   [self.prompt setFrameSize:NSMakeSize(NSWidth(self.prompt.frame), MAX(used, height))];
-  self.scroll.frame = NSMakeRect(kPad - padding, y, inner + 2 * padding, height);
-  y += height + 16;
+  self.scroll.frame = NSMakeRect(at.x - padding, at.y, inner + 2 * padding, height);
+  return height;
+}
 
-  CGFloat left = kPad;
+// NOTE: the priority colors Herdr's sidebar draws.
+- (NSColor *)colorOfPriority:(NSInteger)priority {
+  return @[ rgb(0xe06c75), rgb(0xe5c07b), rgb(0x98c379) ][priority];
+}
+
+// Lays out the files and gives the height of their rows, 0 without files.
+- (CGFloat)layFilesAt:(NSPoint)at width:(CGFloat)inner {
+  CGFloat left = at.x, y = at.y;
   for (Preview *file in self.files) {
-    if (left > kPad && left + file.width > kPad + inner) {
-      left = kPad;
+    if (left > at.x && left + file.width > at.x + inner) {
+      left = at.x;
       y += kShelf + 8;
     }
     file.frame = NSMakeRect(left, y, file.width, kShelf);
     file.needsDisplay = YES;
     left += file.width + 8;
   }
-  if (self.files.count) y += kShelf + 14;
+  return self.files.count ? y + kShelf - at.y : 0;
+}
 
-  BOOL missing = self.repos[self.machine] && !self.locating && !self.path;
-  self.repoWord.color = missing ? ERROR : INK;
+- (BOOL)missing {
+  return self.repos[self.machine] && !self.locating && !self.path;
+}
+
+- (CGFloat)layPanel {
+  CGFloat inner = kWidth - 2 * kPad, y = kPad - 2;
+  y += [self layPromptAt:NSMakePoint(kPad, y) width:inner least:kMinText] + 16;
+  CGFloat shelf = [self layFilesAt:NSMakePoint(kPad, y) width:inner];
+  if (shelf) y += shelf + 14;
+
+  self.repoWord.color = self.missing ? ERROR : INK;
   [self put:self.repoWord text:self.repo.length ? self.repo.lastPathComponent : @"repository" x:kPad y:y width:250];
   [self put:self.machineWord text:self.machineLabel x:kPad + 264 y:y width:140];
   [self put:self.agentWord text:self.agent ? @"Claude Code" : @"shell" x:kPad + 420 y:y width:90];
   for (NSInteger i = 0; i < 3; i++) {
     Word *word = self.priorityWords[i];
     BOOL on = i == self.priority;
-    // NOTE: the priority colors Herdr's sidebar draws.
-    word.color = on ? @[ rgb(0xe06c75), rgb(0xe5c07b), rgb(0x98c379) ][i] : DIM;
+    word.color = on ? [self colorOfPriority:i] : DIM;
     word.strong = on;
     [self put:word text:word.text x:kPad + 536 + i * 28 y:y width:24];
   }
@@ -784,14 +869,90 @@ static NSString *str(id value) {
     y += kRow * kRows;
     self.list.needsDisplay = YES;
   }
-  y += 12;
+  return y + 12;
+}
 
-  NSRect frame = self.panel.frame;
-  frame.origin.y = NSMaxY(frame) - y;
-  frame.size = NSMakeSize(kWidth, y);
-  [self.panel setFrame:[self fit:frame near:NSMakePoint(NSMidX(frame), NSMaxY(frame) - 1)] display:YES];
-  self.panel.contentView.needsDisplay = YES;
-  [self.panel invalidateShadow];
+- (void)chip:(Word *)word text:(NSString *)string frame:(NSRect)frame {
+  [self put:word text:string x:NSMinX(frame) y:NSMinY(frame) width:NSWidth(frame)];
+  word.frame = frame;
+}
+
+- (CGFloat)layDialog {
+  Back *back = (Back *)self.panel.contentView;
+  CGFloat inner = kDialogWidth - 2 * kDialogPad, y = kDialogPad;
+  self.title.frame = NSMakeRect(kDialogPad - 2, y, 300, 20);
+  self.escWord.frame = NSMakeRect(kDialogWidth - kDialogPad - 40, y + 3, 40, 16);
+  y += 20 + 10;
+
+  CGFloat height = [self layPromptAt:NSMakePoint(kDialogPad + 10, y + 9) width:inner - 20 least:kDialogText];
+  back.promptBox = NSMakeRect(kDialogPad, y, inner, height + 18);
+  y += height + 18 + 10;
+  CGFloat shelf = [self layFilesAt:NSMakePoint(kDialogPad, y) width:inner];
+  if (shelf) y += shelf + 10;
+
+  CGFloat chip = y + (kButton - kChip) / 2;
+  self.repoWord.color = self.missing ? ERROR : TEXT;
+  [self chip:self.repoWord text:self.repo.length ? self.repo.lastPathComponent : @"repository" frame:NSMakeRect(kDialogPad, chip, 240, kChip)];
+  [self chip:self.machineWord text:self.machineLabel frame:NSMakeRect(kDialogPad + 248, chip, 150, kChip)];
+  [self chip:self.agentWord text:self.agent ? @"Claude Code" : @"shell" frame:NSMakeRect(kDialogPad + 406, chip, 104, kChip)];
+  for (NSInteger i = 0; i < 3; i++) {
+    Word *word = self.priorityWords[i];
+    BOOL on = i == self.priority;
+    word.color = on ? [self colorOfPriority:i] : DIM;
+    word.edge = on ? word.color : BACK;
+    word.strong = on;
+    [self chip:word text:word.text frame:NSMakeRect(kDialogPad + 526 + i * 38, chip, 34, kChip)];
+  }
+  [self chip:self.startWord text:self.shows ? @"始めて開く" : @"始める" frame:NSMakeRect(kDialogPad + inner - 104, y, 104, kButton)];
+  y += kButton + 10;
+
+  // An error takes the line of the keys, so it moves nothing.
+  self.errorLine.hidden = self.errorLine.stringValue.length == 0;
+  self.hint.hidden = !self.errorLine.hidden;
+  self.hint.stringValue = self.searching ? @"enter: 選択する / ↑↓: 移動する / esc: 選択をやめる" : @"enter: 始めて開く / cmd+enter: 開かずに始める / ↑↓: repository / tab: machine / shift+tab: Claude Code と shell / cmd+1–3: 優先度";
+  self.errorLine.frame = self.hint.frame = NSMakeRect(kDialogPad - 2, y, inner + 4, 18);
+  self.errorLine.toolTip = self.errorLine.stringValue;
+  y += 18;
+
+  self.search.hidden = self.list.hidden = !self.searching;
+  back.searchBox = NSZeroRect;
+  if (self.searching) {
+    y += 12;
+    back.searchBox = NSMakeRect(kDialogPad, y, inner, kDialogField);
+    self.search.frame = NSMakeRect(kDialogPad + 8, y + 9, inner - 16, 18);
+    y += kDialogField + 8;
+    self.list.frame = NSMakeRect(kDialogPad, y, inner, kRow * kRows);
+    y += kRow * kRows;
+    self.list.needsDisplay = YES;
+  }
+  return y + kDialogPad;
+}
+
+// Dresses the views for where the panel was opened from.
+- (void)dress {
+  inHerdr = self.origin != nil;
+  self.prompt.font = inHerdr ? face(13, NSFontWeightRegular) : [NSFont systemFontOfSize:18];
+  self.prompt.textColor = self.search.textColor = inHerdr ? TEXT : NSColor.whiteColor;
+  self.prompt.insertionPointColor = inHerdr ? TEXT : ACCENT;
+  self.search.font = face(inHerdr ? 13 : 14, NSFontWeightRegular);
+  self.search.placeholderAttributedString = [[NSAttributedString alloc] initWithString:@"repository を絞り込む" attributes:style(self.search.font, inHerdr ? MUTED : DIM)];
+  self.errorLine.font = face(12, NSFontWeightRegular);
+  self.title.font = face(15, NSFontWeightSemibold);
+  self.hint.font = face(12, NSFontWeightRegular);
+  self.title.hidden = self.hint.hidden = self.escWord.hidden = !inHerdr;
+  for (Word *word in [@[ self.repoWord, self.machineWord, self.agentWord, self.startWord ] arrayByAddingObjectsFromArray:self.priorityWords]) {
+    word.fill = inHerdr ? FIELD : nil;
+    word.edge = inHerdr ? PAPER : nil;
+    word.size = inHerdr ? 12 : 0;
+    word.color = inHerdr ? TEXT : INK;
+  }
+  for (Word *word in self.priorityWords) {
+    word.fill = nil;
+    word.centered = YES;
+  }
+  self.startWord.color = inHerdr ? SOLID_INK : ACCENT;
+  self.startWord.fill = self.startWord.edge = inHerdr ? TEXT : nil;
+  self.startWord.centered = YES;
 }
 
 - (NSRect)fit:(NSRect)frame near:(NSPoint)point {
@@ -835,15 +996,38 @@ static NSString *str(id value) {
     if (self.origin) [self locate:self.origin];
   }
   self.searching = self.commandHeld = NO;
+  [self dress];
   [self showError:nil];
+  CGFloat height = NSHeight(self.panel.frame);
+  if (inHerdr) {
+    NSRect herdr = self.herdrFrame;
+    NSRect middle = NSMakeRect(round(NSMidX(herdr) - kDialogWidth / 2), round(NSMidY(herdr) - height / 2), kDialogWidth, height);
+    [self.panel setFrame:[self fit:middle near:NSMakePoint(NSMidX(middle), NSMidY(middle))] display:YES];
+    [self focus];
+    return [self refresh];
+  }
   // Just below the pointer, with the start of the text near it. There is room for the search from the
   // start, so opening it near the bottom of the screen doesn't push the panel up.
   NSPoint mouse = NSEvent.mouseLocation;
   NSRect room = [self fit:NSMakeRect(mouse.x - 40, mouse.y - 16 - kRoom, kWidth, kRoom) near:mouse];
-  CGFloat height = NSHeight(self.panel.frame);
   [self.panel setFrame:NSMakeRect(NSMinX(room), NSMaxY(room) - height, kWidth, height) display:YES];
   [self focus];
   [self refresh];
+}
+
+// The frame of Herdr's front window. The frames of other apps' windows need no privacy permission.
+- (NSRect)herdrFrame {
+  NSArray<NSNumber *> *pids = [[NSRunningApplication runningApplicationsWithBundleIdentifier:@"dev.herdr.app"] valueForKey:@"processIdentifier"];
+  NSArray<NSDictionary *> *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+  for (NSDictionary *window in windows) {
+    CGRect frame;
+    if (![pids containsObject:window[(id)kCGWindowOwnerPID]] || [window[(id)kCGWindowLayer] integerValue] != 0) continue;
+    if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)window[(id)kCGWindowBounds], &frame)) continue;
+    // It counts down from the top of the first screen, and AppKit up from its bottom.
+    frame.origin.y = NSMaxY(NSScreen.screens[0].frame) - CGRectGetMaxY(frame);
+    return frame;
+  }
+  return NSScreen.mainScreen.visibleFrame;
 }
 
 // The panel becomes the front app, not only the key window: a launcher that pastes, such as Raycast,
@@ -985,9 +1169,6 @@ static NSString *str(id value) {
     [weak show];
   };
   self.prompt.placeholder = @"今日は何をしましょう";
-  self.prompt.font = [NSFont systemFontOfSize:18];
-  self.prompt.textColor = NSColor.whiteColor;
-  self.prompt.insertionPointColor = ACCENT;
   self.prompt.drawsBackground = NO;
   self.prompt.richText = NO;
   self.prompt.allowsUndo = YES;
@@ -1022,17 +1203,22 @@ static NSString *str(id value) {
   }
   self.priorityWords = priorities;
 
+  self.title = [NSTextField labelWithString:@"New session"];
+  self.title.textColor = TEXT;
+  self.hint = [NSTextField labelWithString:@""];
+  self.hint.textColor = DIM;
+  self.hint.lineBreakMode = NSLineBreakByTruncatingTail;
+  self.escWord = [self word:@"Esc" key:@"" action:^{ weak.searching ? [weak closeSearch:NO] : [weak close]; }];
+  self.escWord.color = DIM;
+  self.escWord.size = 11;
+  self.escWord.right = YES;
   self.errorLine = [NSTextField labelWithString:@""];
-  self.errorLine.font = [NSFont systemFontOfSize:12];
   self.errorLine.textColor = ERROR;
   self.errorLine.lineBreakMode = NSLineBreakByTruncatingTail;
   self.search = [NSTextField new];
   self.search.bordered = NO;
   self.search.drawsBackground = NO;
   self.search.focusRingType = NSFocusRingTypeNone;
-  self.search.font = [NSFont systemFontOfSize:14];
-  self.search.textColor = NSColor.whiteColor;
-  self.search.placeholderAttributedString = [[NSAttributedString alloc] initWithString:@"repository を絞り込む" attributes:style(self.search.font, DIM)];
   self.search.delegate = self;
   self.list = [List new];
   self.list.onMove = ^{
@@ -1041,9 +1227,10 @@ static NSString *str(id value) {
   self.list.onPick = ^{
     [weak pickRepo];
   };
-  for (NSView *view in @[ self.errorLine, self.search, self.list ]) [self.panel.contentView addSubview:view];
+  for (NSView *view in @[ self.title, self.hint, self.errorLine, self.search, self.list ]) [self.panel.contentView addSubview:view];
 
   [self selectDefaults];
+  [self dress];
   [self show];
 }
 
@@ -1103,6 +1290,10 @@ int main(int argc, char **argv) {
       return 2;
     }
     if (opens) return askToOpen(arguments[2], arguments[3]);
+    for (NSString *weight in @[ @"Regular", @"SemiBold" ]) {
+      NSString *font = [NSString stringWithFormat:@"%s/Geist-%@.otf", GEIST, weight];
+      CTFontManagerRegisterFontsForURL((__bridge CFURLRef)[NSURL fileURLWithPath:font], kCTFontManagerScopeProcess, NULL);
+    }
     App *app = [App new];
     app.command = [arguments subarrayWithRange:NSMakeRange(1, arguments.count - 1)];
     NSApplication *application = NSApplication.sharedApplication;
