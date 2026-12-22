@@ -480,7 +480,7 @@ func add(a, b int) int { return a + b }
 
 ### chrome mcp
 
-Claude for Chrome MCPを利用するとき、一連のブラウザ操作をまとめて1つのsubagentに委譲すること。main sessionのcontextを節約するため。
+Claude for Chrome MCP で多くの画面を操作したりスクリーンショットを繰り返し取得したりする場合は、main session のコンテキストを節約するため、一連のブラウザ操作を 1 つの subagent に委譲する。数回の tool 呼び出しで終わる確認は main session で行う。
 
 注意:
 
