@@ -23,13 +23,6 @@ PR番号: $ARGUMENTS
 
 PRのレビューコメントを取得し、対応が必要なものを特定する。
 
-GitHub MCPを使用してコメントを取得:
-
-```txt
-mcp__github__get_pull_request_comments
-mcp__github__get_pull_request_reviews
-```
-
 コメントを以下のカテゴリに分類:
 
 - コード修正が必要: 実装変更を伴う指摘
@@ -71,20 +64,9 @@ mcp__github__get_pull_request_reviews
 - レビュー対応で機能や仕様が変更された
 - 検証項目やテストカバレッジに変更がある
 
-更新にはGitHub MCPを使用:
-
-```txt
-mcp__github__update_pull_request
-```
-
 ### コメント返信
 
-各レビューコメントに対してGitHub MCPで返信:
-
-```txt
-mcp__github__add_pull_request_review_comment (インラインの場合)
-mcp__github__add_issue_comment (一般コメントの場合)
-```
+各レビューコメントに返信する。インラインコメントには、そのスレッド内で返信する。
 
 返信フォーマット:
 
