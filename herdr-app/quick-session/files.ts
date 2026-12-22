@@ -4,9 +4,6 @@ export interface PastedFile {
   temporary: boolean;
 }
 
-// What stands for a pasted file in the prompt, in the order of the files.
-export const PLACE = String.fromCharCode(0xfffc);
-
 // hc takes at most 8 MB on stdin, which a screenshot of a large screen can pass.
 export const PART = 4 * 1024 * 1024;
 
@@ -24,14 +21,9 @@ export function deliveredName(path: string, now: number, index: number): string 
 // name would be read as part of the prompt.
 export const mentionable = (path: string) => !/["\\\p{Cc}\p{Zl}\p{Zp}]/u.test(path);
 
-// Claude Code reads a mentioned file, an image too, before its first answer. The quotes and the
-// spaces keep the text around a mention from being taken as part of the path.
+// Claude Code reads a mentioned file, an image too, before its first answer. The files go after the
+// prompt, so a slash command at its start still works.
 export function withMentions(prompt: string, paths: string[]): string {
   if (!paths.every(mentionable)) throw new Error("prompt に書けない名前のファイルがある");
-  const [first, ...rest] = prompt.split(PLACE);
-  return rest.reduce((text, part, i) => {
-    const before = text === "" || /\s$/.test(text) ? "" : " ";
-    const after = part === "" || /^\s/.test(part) ? "" : " ";
-    return text + before + '@"' + paths[i] + '"' + after + part;
-  }, first);
+  return [prompt, paths.map((path) => '@"' + path + '"').join(" ")].filter(Boolean).join("\n\n");
 }

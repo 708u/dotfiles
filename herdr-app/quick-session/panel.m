@@ -6,10 +6,10 @@
 #import <Carbon/Carbon.h>
 #import <Cocoa/Cocoa.h>
 
-static const CGFloat kWidth = 620, kPad = 20, kMinText = 24, kMaxText = 220, kWord = 38, kField = 44, kRow = 28;
+static const CGFloat kWidth = 760, kPad = 20, kMinText = 24, kMaxText = 220, kWord = 38, kField = 44, kRow = 28, kShelf = 112;
 static const NSInteger kRows = 7;
-// The height with a few lines of prompt and the repositories shown.
-static const CGFloat kRoom = 440;
+// The height with a few lines of prompt, a row of files and the repositories shown.
+static const CGFloat kRoom = 570;
 
 static NSColor *rgb(int hex) {
   return [NSColor colorWithSRGBRed:((hex >> 16) & 255) / 255.0 green:((hex >> 8) & 255) / 255.0 blue:(hex & 255) / 255.0 alpha:1];
@@ -17,6 +17,7 @@ static NSColor *rgb(int hex) {
 // NOTE: the colors of Herdr's ayu-mirage theme.
 #define BACK rgb(0x1c212c)
 #define EDGE rgb(0x30384a)
+#define FIELD rgb(0x282e3b)
 #define INK rgb(0xcccac2)
 #define MUTED rgb(0x707a8c)
 #define DIM rgb(0x555d6d)
@@ -120,33 +121,106 @@ static NSString *str(id value) {
 }
 @end
 
-// A pasted file in the prompt: a tag with a thumbnail and a name, deleted like a character.
-@interface Tag : NSTextAttachment
-@property(copy) NSString *path;
-// Written by the panel, so cli.ts removes it after use.
-@property BOOL temporary;
+// A file that goes with the prompt: a thumbnail, or an icon and a name, with a button that takes it out.
+@interface Preview : NSView
+@property(copy) NSString *path, *name;
+// Written by the panel, so it is removed after use.
+@property BOOL temporary, isPicture, hovered;
+@property NSImage *picture;
+@property(copy) void (^onRemove)(void);
 @end
 
-@implementation Tag
+@implementation Preview
 - (instancetype)initWithPath:(NSString *)path name:(NSString *)name temporary:(BOOL)temporary {
-  self = [super initWithData:nil ofType:nil];
+  self = [super initWithFrame:NSZeroRect];
   self.path = path;
+  self.name = name;
   self.temporary = temporary;
   NSImage *content = [[NSImage alloc] initWithContentsOfFile:path];
-  NSImage *picture = content.valid && content.size.width > 0 ? content : [NSWorkspace.sharedWorkspace iconForFile:path];
-  NSDictionary *look = style([NSFont systemFontOfSize:12], INK);
-  // As high as a line of the prompt, so pasting doesn't move what is below.
-  CGFloat text = MIN(ceil([name sizeWithAttributes:look].width), 160), height = 20;
-  CGFloat side = MIN(MAX(round(16 * picture.size.width / picture.size.height), 12), 32);
-  self.image = [NSImage imageWithSize:NSMakeSize(side + text + 19, height) flipped:YES drawingHandler:^BOOL(NSRect bounds) {
-    [EDGE setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(1, 0, NSWidth(bounds) - 3, height) xRadius:5 yRadius:5] fill];
-    [picture drawInRect:NSMakeRect(4, 2, side, 16) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
-    [name drawInRect:NSMakeRect(side + 10, 2, text, 16) withAttributes:look];
-    return YES;
-  }];
-  self.bounds = NSMakeRect(0, -4, side + text + 19, height);
+  self.isPicture = content.valid && content.size.width > 0 && content.size.height > 0;
+  self.picture = self.isPicture ? content : [NSWorkspace.sharedWorkspace iconForFile:path];
+  self.toolTip = name;
   return self;
+}
+- (BOOL)isFlipped {
+  return YES;
+}
+- (BOOL)mouseDownCanMoveWindow {
+  return NO;
+}
+- (CGFloat)width {
+  return self.isPicture ? kShelf : 232;
+}
+- (NSRect)button {
+  return NSMakeRect(NSWidth(self.bounds) - 26, 6, 20, 20);
+}
+- (void)drawRect:(NSRect)rect {
+  (void)rect;
+  NSBezierPath *shape = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 0.5, 0.5) xRadius:8 yRadius:8];
+  [FIELD setFill];
+  [shape fill];
+  if (self.isPicture) {
+    // The middle of the picture fills the square.
+    NSSize size = self.picture.size;
+    CGFloat side = MIN(size.width, size.height);
+    [NSGraphicsContext saveGraphicsState];
+    [shape addClip];
+    [self.picture drawInRect:self.bounds fromRect:NSMakeRect((size.width - side) / 2, (size.height - side) / 2, side, side) operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:@{NSImageHintInterpolation : @(NSImageInterpolationHigh)}];
+    [NSGraphicsContext restoreGraphicsState];
+  } else {
+    [self.picture drawInRect:NSMakeRect(14, (kShelf - 48) / 2, 48, 48) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+    [self.name drawInRect:NSMakeRect(74, (kShelf - 18) / 2, NSWidth(self.bounds) - 86, 18) withAttributes:style([NSFont systemFontOfSize:13], INK)];
+  }
+  [EDGE setStroke];
+  [shape stroke];
+  NSRect button = self.button;
+  [(self.hovered ? ERROR : BACK) setFill];
+  [[NSBezierPath bezierPathWithOvalInRect:button] fill];
+  // Dark pictures would swallow the button without an edge.
+  [MUTED setStroke];
+  [[NSBezierPath bezierPathWithOvalInRect:button] stroke];
+  NSBezierPath *cross = [NSBezierPath bezierPath];
+  NSRect arms = NSInsetRect(button, 6.5, 6.5);
+  [cross moveToPoint:NSMakePoint(NSMinX(arms), NSMinY(arms))];
+  [cross lineToPoint:NSMakePoint(NSMaxX(arms), NSMaxY(arms))];
+  [cross moveToPoint:NSMakePoint(NSMaxX(arms), NSMinY(arms))];
+  [cross lineToPoint:NSMakePoint(NSMinX(arms), NSMaxY(arms))];
+  cross.lineWidth = 1.5;
+  cross.lineCapStyle = NSLineCapStyleRound;
+  [(self.hovered ? BACK : NSColor.whiteColor) setStroke];
+  [cross stroke];
+}
+- (void)updateTrackingAreas {
+  [super updateTrackingAreas];
+  for (NSTrackingArea *area in self.trackingAreas) [self removeTrackingArea:area];
+  [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:self.button options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways owner:self userInfo:nil]];
+}
+- (void)mouseEntered:(NSEvent *)event {
+  (void)event;
+  self.hovered = YES;
+  self.needsDisplay = YES;
+}
+- (void)mouseExited:(NSEvent *)event {
+  (void)event;
+  self.hovered = NO;
+  self.needsDisplay = YES;
+}
+- (void)mouseDown:(NSEvent *)event {
+  // A little more than the drawn button, so it is easy to hit.
+  if (NSPointInRect([self convertPoint:event.locationInWindow fromView:nil], NSInsetRect(self.button, -4, -4))) [self accessibilityPerformPress];
+}
+- (BOOL)isAccessibilityElement {
+  return YES;
+}
+- (NSAccessibilityRole)accessibilityRole {
+  return NSAccessibilityButtonRole;
+}
+- (NSString *)accessibilityLabel {
+  return [NSString stringWithFormat:@"%@ を外す", self.name];
+}
+- (BOOL)accessibilityPerformPress {
+  if (self.onRemove) self.onRemove();
+  return YES;
 }
 @end
 
@@ -276,6 +350,7 @@ static NSString *str(id value) {
 @property Panel *panel;
 @property NSScrollView *scroll;
 @property PromptView *prompt;
+@property NSArray<Preview *> *files;
 @property Word *machineWord, *repoWord, *agentWord, *startWord;
 @property NSArray<Word *> *priorityWords;
 @property NSTextField *errorLine, *search;
@@ -485,7 +560,7 @@ static NSString *str(id value) {
     for (NSURL *url in urls) {
       NSNumber *file = nil;
       [url getResourceValue:&file forKey:NSURLIsRegularFileKey error:nil];
-      if (file.boolValue) [self insert:[[Tag alloc] initWithPath:url.path name:url.lastPathComponent temporary:NO]];
+      if (file.boolValue) [self add:[[Preview alloc] initWithPath:url.path name:url.lastPathComponent temporary:NO]];
       else [self showError:@"フォルダは貼り付けられません。中のファイルを選んでください"];
     }
     return YES;
@@ -497,7 +572,7 @@ static NSString *str(id value) {
   }
   if (!png) return NO;
   NSString *path = [self.folder stringByAppendingPathComponent:@"image.png"];
-  if ([png writeToFile:path atomically:YES]) [self insert:[[Tag alloc] initWithPath:path name:@"画像" temporary:YES]];
+  if ([png writeToFile:path atomically:YES]) [self add:[[Preview alloc] initWithPath:path name:@"画像" temporary:YES]];
   else [self showError:@"画像を保存できませんでした"];
   return YES;
 }
@@ -525,7 +600,7 @@ static NSString *str(id value) {
   for (NSFilePromiseReceiver *promise in promises) {
     [promise receivePromisedFilesAtDestination:[NSURL fileURLWithPath:self.folder] options:@{} operationQueue:NSOperationQueue.mainQueue reader:^(NSURL *url, NSError *error) {
       if (error) [self showError:@"ファイルを受け取れませんでした"];
-      else [self insert:[[Tag alloc] initWithPath:url.path name:url.lastPathComponent temporary:YES]];
+      else [self add:[[Preview alloc] initWithPath:url.path name:url.lastPathComponent temporary:YES]];
     }];
   }
   if (promises.count || [self attach:board]) return YES;
@@ -534,60 +609,58 @@ static NSString *str(id value) {
   return string != nil;
 }
 
-- (void)insert:(Tag *)tag {
-  NSRange range = self.prompt.selectedRange;
-  NSMutableAttributedString *string = [[NSAttributedString attributedStringWithAttachment:tag] mutableCopy];
-  [string addAttributes:self.plain range:NSMakeRange(0, string.length)];
-  if (![self.prompt shouldChangeTextInRange:range replacementString:string.string]) return;
-  [self.prompt.textStorage replaceCharactersInRange:range withAttributedString:string];
-  [self.prompt didChangeText];
-  self.prompt.selectedRange = NSMakeRange(range.location + string.length, 0);
-  self.prompt.typingAttributes = self.plain;
-  [self.prompt scrollRangeToVisible:self.prompt.selectedRange];
+- (void)add:(Preview *)file {
+  __weak App *weak = self;
+  __weak Preview *added = file;
+  file.onRemove = ^{
+    [weak remove:added];
+  };
+  self.files = [self.files arrayByAddingObject:file];
+  [self.panel.contentView addSubview:file];
+  [self showError:nil];
 }
 
-- (NSDictionary *)plain {
-  return @{NSFontAttributeName : [NSFont systemFontOfSize:18], NSForegroundColorAttributeName : NSColor.whiteColor};
+- (void)remove:(Preview *)file {
+  if (file.temporary) [NSFileManager.defaultManager removeItemAtPath:file.path error:nil];
+  [file removeFromSuperview];
+  self.files = [self.files filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(Preview *other, NSDictionary *bindings) {
+    (void)bindings;
+    return other != file;
+  }]];
+  [self showError:nil];
 }
 
 #pragma mark start
 
 - (void)start:(BOOL)show {
   NSString *path = self.path;
-  NSMutableAttributedString *draft = [self.prompt.textStorage mutableCopy];
-  // A tag that was copied and pasted as text leaves its character without the file.
-  for (NSUInteger i = draft.length; i-- > 0;) {
-    if ([draft.string characterAtIndex:i] == NSAttachmentCharacter && ![draft attribute:NSAttachmentAttributeName atIndex:i effectiveRange:NULL]) [draft deleteCharactersInRange:NSMakeRange(i, 1)];
-  }
-  NSString *typed = [draft.string stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-  // In the order of their characters in the text, which cli.ts replaces with where the files end up.
-  NSMutableArray<NSDictionary *> *files = [NSMutableArray new];
-  [draft enumerateAttribute:NSAttachmentAttributeName inRange:NSMakeRange(0, draft.length) options:0 usingBlock:^(Tag *tag, NSRange range, BOOL *stop) {
-    (void)range;
-    (void)stop;
-    if (tag) [files addObject:@{@"path" : tag.path, @"temporary" : @(tag.temporary)}];
-  }];
+  NSArray<Preview *> *files = self.files;
+  NSString *typed = [self.prompt.string stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  NSMutableArray<NSDictionary *> *sent = [NSMutableArray new];
+  for (Preview *file in files) [sent addObject:@{@"path" : file.path, @"temporary" : @(file.temporary)}];
   if (!self.repos[self.machine]) return [self showError:@"repository の一覧を読み込んでいます。少し待ってからもう一度押してください"];
   if (!path) return [self showError:self.repo.length ? [NSString stringWithFormat:@"%@ に %@ がありません。⌘R で選んでください", self.machineLabel, self.repo] : @"⌘R で repository を選んでください"];
-  if (!self.agent && typed.length) return [self showError:@"shell には文章を渡せません。⇧⇥ で Claude Code に切り替えてください"];
+  if (!self.agent && (typed.length || files.count)) return [self showError:@"shell には文章やファイルを渡せません。⇧⇥ で Claude Code に切り替えてください"];
   NSDictionary *request = @{
     @"path" : path,
     @"machine" : self.machine.length ? self.machine : NSNull.null,
     @"priority" : [NSString stringWithFormat:@"P%ld", (long)self.priority + 1],
     @"agent" : @(self.agent),
     @"prompt" : typed,
-    @"files" : files,
+    @"files" : sent,
     @"show" : @(show),
   };
   // The panel is free for the next prompt at once; a failure brings this one back.
+  for (Preview *file in files) [file removeFromSuperview];
+  self.files = @[];
   [self setText:@""];
   [self close];
   [self run:@[ @"start" ] input:[NSJSONSerialization dataWithJSONObject:request options:0 error:nil] done:^(id made, NSString *error) {
     if (made) return;
-    NSTextStorage *storage = self.prompt.textStorage;
-    if (storage.length) [storage insertAttributedString:[[NSAttributedString alloc] initWithString:@"\n\n" attributes:self.plain] atIndex:0];
-    [storage insertAttributedString:draft atIndex:0];
-    self.prompt.selectedRange = NSMakeRange(storage.length, 0);
+    NSString *next = self.prompt.string;
+    self.files = [files arrayByAddingObjectsFromArray:self.files];
+    for (Preview *file in files) [self.panel.contentView addSubview:file];
+    [self setText:next.length ? [NSString stringWithFormat:@"%@\n\n%@", typed, next] : typed];
     if (!self.panel.visible) [self open];
     [self showError:error];
   }];
@@ -602,7 +675,6 @@ static NSString *str(id value) {
 
 - (void)setText:(NSString *)string {
   self.prompt.string = string;
-  self.prompt.typingAttributes = self.plain;
   [self show];
 }
 
@@ -625,18 +697,30 @@ static NSString *str(id value) {
   self.scroll.frame = NSMakeRect(kPad - padding, y, inner + 2 * padding, height);
   y += height + 16;
 
+  CGFloat left = kPad;
+  for (Preview *file in self.files) {
+    if (left > kPad && left + file.width > kPad + inner) {
+      left = kPad;
+      y += kShelf + 8;
+    }
+    file.frame = NSMakeRect(left, y, file.width, kShelf);
+    file.needsDisplay = YES;
+    left += file.width + 8;
+  }
+  if (self.files.count) y += kShelf + 14;
+
   BOOL missing = self.repos[self.machine] && !self.path;
   self.repoWord.color = missing ? ERROR : INK;
-  [self put:self.repoWord text:self.repo.length ? self.repo.lastPathComponent : @"repository" x:kPad y:y width:178];
-  [self put:self.machineWord text:self.machineLabel x:kPad + 188 y:y width:118];
-  [self put:self.agentWord text:self.agent ? @"Claude Code" : @"shell" x:kPad + 316 y:y width:84];
+  [self put:self.repoWord text:self.repo.length ? self.repo.lastPathComponent : @"repository" x:kPad y:y width:250];
+  [self put:self.machineWord text:self.machineLabel x:kPad + 264 y:y width:140];
+  [self put:self.agentWord text:self.agent ? @"Claude Code" : @"shell" x:kPad + 420 y:y width:90];
   for (NSInteger i = 0; i < 3; i++) {
     Word *word = self.priorityWords[i];
     BOOL on = i == self.priority;
     // NOTE: the priority colors Herdr's sidebar draws.
     word.color = on ? @[ rgb(0xe06c75), rgb(0xe5c07b), rgb(0x98c379) ][i] : DIM;
     word.strong = on;
-    [self put:word text:word.text x:kPad + 420 + i * 26 y:y width:22];
+    [self put:word text:word.text x:kPad + 536 + i * 28 y:y width:24];
   }
   self.startWord.key = self.commandHeld ? @"⌘⏎" : @"⏎";
   [self put:self.startWord text:self.commandHeld ? @"始めて開く" : @"始める" x:kWidth - kPad - 74 y:y width:74];
@@ -700,7 +784,7 @@ static NSString *str(id value) {
   [self nextPlaceholder:NSDate.date];
   if (self.searching) self.repo = self.before;
   // A prompt that was not sent stays with its choices, and so does a panel that is still open.
-  if (self.prompt.string.length == 0 && !self.panel.visible) [self selectDefaults];
+  if (self.prompt.string.length == 0 && !self.files.count && !self.panel.visible) [self selectDefaults];
   self.searching = self.commandHeld = NO;
   [self showError:nil];
   // Just below the pointer, with the start of the text near it. There is room for the search from the
@@ -758,6 +842,8 @@ static NSString *str(id value) {
     [self toggleAgent];
   } else if ((selector == @selector(moveUp:) && [self atEdge:YES]) || (selector == @selector(moveDown:) && [self atEdge:NO])) {
     [self openSearch:selector == @selector(moveUp:) ? -1 : 1];
+  } else if (selector == @selector(deleteBackward:) && self.prompt.string.length == 0 && self.files.count) {
+    [self remove:self.files.lastObject];
   } else if (selector == @selector(cancelOperation:)) {
     [self close];
   } else {
@@ -803,6 +889,7 @@ static NSString *str(id value) {
 
 - (void)build {
   self.repos = [NSMutableDictionary new];
+  self.files = @[];
   self.panel = [[Panel alloc] initWithContentRect:NSMakeRect(0, 0, kWidth, 120)
                                         styleMask:NSWindowStyleMaskBorderless
                                           backing:NSBackingStoreBuffered
