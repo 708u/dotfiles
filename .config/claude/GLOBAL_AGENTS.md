@@ -235,7 +235,7 @@ hc run --bg --no-parent --name <name> --cwd <worktree> --label herdr.space=<name
   -- /bin/zsh -lic 'exec "$@"' zsh claude "<prompt>"
 ```
 
-- 自身の session 内でその worktree の作業を続ける場合は、terminal を起動しない。起動すると、使われない shell だけが入った terminal が残る。subagent は main session の terminal 内で実行されるため、subagent が作成した worktree にも同じことが当てはまる
+- 自身の session 内でその worktree の作業を続ける場合は、terminal を起動しない。起動すると、使われない shell だけが入った terminal が残る。subagent は main session の terminal 内で実行されるため、subagent が作成した worktree にも同じことが当てはまる。例外として、herdr-app に worktree を表示させるため terminal を起動するよう skill の手順に書かれている場合は、その手順に従う
 - worktree の作成方法は問わない。`twig add` だけでなく、repository の規則で指定された script や `git worktree add` で作成した worktree にも当てはまる
 - herdr-app は `herdr.space` の label が設定されている terminal のみを表示し、同じ値が設定されている terminal を 1 つの space にまとめる。`--name` に指定した名前など、他の space で使われていない値を渡す
 - 上記のコマンドと同様に `space.parent` を渡す。値は、この session が実行されている terminal の `herdr.space` label であり、herdr-app の sidebar には、この session が実行されている space の子として新しい space が表示される
