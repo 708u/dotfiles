@@ -53,7 +53,10 @@ static NSString *str(id value) {
 }
 @end
 
+// The whole panel takes what is dropped on it.
 @interface Back : NSView
+@property(copy) BOOL (^onDrop)(NSPasteboard *);
+@property(nonatomic) BOOL aimed;
 @end
 
 @implementation Back
@@ -65,8 +68,27 @@ static NSString *str(id value) {
   NSBezierPath *shape = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 0.5, 0.5) xRadius:14 yRadius:14];
   [BACK setFill];
   [shape fill];
-  [EDGE setStroke];
+  [(self.aimed ? ACCENT : EDGE) setStroke];
   [shape stroke];
+}
+- (void)setAimed:(BOOL)aimed {
+  _aimed = aimed;
+  self.needsDisplay = YES;
+}
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
+  self.aimed = YES;
+  return sender.draggingSourceOperationMask & NSDragOperationCopy;
+}
+- (void)draggingExited:(id<NSDraggingInfo>)sender {
+  (void)sender;
+  self.aimed = NO;
+}
+- (void)draggingEnded:(id<NSDraggingInfo>)sender {
+  (void)sender;
+  self.aimed = NO;
+}
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+  return self.onDrop && self.onDrop(sender.draggingPasteboard);
 }
 @end
 
@@ -87,6 +109,10 @@ static NSString *str(id value) {
   if (enter && (event.modifierFlags & NSEventModifierFlagShift) && !self.hasMarkedText) return [self insertNewlineIgnoringFieldEditor:nil];
   [super keyDown:event];
 }
+// Leaves drops to the panel behind it. A text view would type the path of a dropped file.
+- (void)updateDragTypeRegistration {
+  [self unregisterDraggedTypes];
+}
 // The placeholder has to go as soon as an input method starts composing.
 - (void)setMarkedText:(id)text selectedRange:(NSRange)selected replacementRange:(NSRange)replaced {
   [super setMarkedText:text selectedRange:selected replacementRange:replaced];
@@ -102,14 +128,13 @@ static NSString *str(id value) {
 @end
 
 @implementation Tag
-- (instancetype)initWithPath:(NSString *)path temporary:(BOOL)temporary {
+- (instancetype)initWithPath:(NSString *)path name:(NSString *)name temporary:(BOOL)temporary {
   self = [super initWithData:nil ofType:nil];
   self.path = path;
   self.temporary = temporary;
   NSImage *content = [[NSImage alloc] initWithContentsOfFile:path];
   NSImage *picture = content.valid && content.size.width > 0 ? content : [NSWorkspace.sharedWorkspace iconForFile:path];
   NSDictionary *look = style([NSFont systemFontOfSize:12], INK);
-  NSString *name = temporary ? @"画像" : path.lastPathComponent;
   // As high as a line of the prompt, so pasting doesn't move what is below.
   CGFloat text = MIN(ceil([name sizeWithAttributes:look].width), 160), height = 20;
   CGFloat side = MIN(MAX(round(16 * picture.size.width / picture.size.height), 12), 32);
@@ -453,32 +478,61 @@ static NSString *str(id value) {
 
 #pragma mark pasted files
 
-// Puts in what the pasteboard holds other than text, and tells whether there was anything.
+// Puts in the files or the picture the pasteboard holds, and tells whether there was one.
 - (BOOL)attach:(NSPasteboard *)board {
   NSArray<NSURL *> *urls = [board readObjectsForClasses:@[ NSURL.class ] options:@{NSPasteboardURLReadingFileURLsOnlyKey : @YES}];
   if (urls.count) {
     for (NSURL *url in urls) {
       NSNumber *file = nil;
       [url getResourceValue:&file forKey:NSURLIsRegularFileKey error:nil];
-      if (file.boolValue) [self insert:[[Tag alloc] initWithPath:url.path temporary:NO]];
+      if (file.boolValue) [self insert:[[Tag alloc] initWithPath:url.path name:url.lastPathComponent temporary:NO]];
       else [self showError:@"フォルダは貼り付けられません。中のファイルを選んでください"];
     }
     return YES;
   }
-  // Copied cells and formatted text come with a picture of themselves; their text is what is meant.
-  if ([board availableTypeFromArray:@[ NSPasteboardTypeString ]]) return NO;
   NSData *png = [board dataForType:NSPasteboardTypePNG];
   if (!png) {
     NSData *tiff = [board dataForType:NSPasteboardTypeTIFF];
     png = tiff ? [[NSBitmapImageRep imageRepWithData:tiff] representationUsingType:NSBitmapImageFileTypePNG properties:@{}] : nil;
   }
   if (!png) return NO;
-  NSString *folder = [NSTemporaryDirectory() stringByAppendingPathComponent:@"quick-session"];
-  NSString *path = [folder stringByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"png"]];
-  [NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions : @0700} error:nil];
-  if ([png writeToFile:path atomically:YES]) [self insert:[[Tag alloc] initWithPath:path temporary:YES]];
+  NSString *path = [self.folder stringByAppendingPathComponent:@"image.png"];
+  if ([png writeToFile:path atomically:YES]) [self insert:[[Tag alloc] initWithPath:path name:@"画像" temporary:YES]];
   else [self showError:@"画像を保存できませんでした"];
   return YES;
+}
+
+// A new folder for files that only the panel knows, so that their names never meet.
+- (NSString *)folder {
+  NSString *folder = [[NSTemporaryDirectory() stringByAppendingPathComponent:@"quick-session"] stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+  [NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions : @0700} error:nil];
+  return folder;
+}
+
+- (BOOL)paste:(NSPasteboard *)board {
+  // Copied cells and formatted text come with a picture of themselves; their text is what is meant.
+  BOOL files = [board canReadObjectForClasses:@[ NSURL.class ] options:@{NSPasteboardURLReadingFileURLsOnlyKey : @YES}];
+  return (files || ![board availableTypeFromArray:@[ NSPasteboardTypeString ]]) && [self attach:board];
+}
+
+- (BOOL)drop:(NSPasteboard *)board {
+  if (self.searching) [self closeSearch:YES];
+  // The drag started in another app, which has the keyboard now.
+  [self.panel makeKeyAndOrderFront:nil];
+  [self.panel makeFirstResponder:self.prompt];
+  BOOL files = [board canReadObjectForClasses:@[ NSURL.class ] options:@{NSPasteboardURLReadingFileURLsOnlyKey : @YES}];
+  // Some apps write the file only once it is dropped.
+  NSArray<NSFilePromiseReceiver *> *promises = files ? nil : [board readObjectsForClasses:@[ NSFilePromiseReceiver.class ] options:nil];
+  for (NSFilePromiseReceiver *promise in promises) {
+    [promise receivePromisedFilesAtDestination:[NSURL fileURLWithPath:self.folder] options:@{} operationQueue:NSOperationQueue.mainQueue reader:^(NSURL *url, NSError *error) {
+      if (error) [self showError:@"ファイルを受け取れませんでした"];
+      else [self insert:[[Tag alloc] initWithPath:url.path name:url.lastPathComponent temporary:YES]];
+    }];
+  }
+  if (promises.count || [self attach:board]) return YES;
+  NSString *string = [board stringForType:NSPasteboardTypeString];
+  if (string) [self.prompt insertText:string replacementRange:self.prompt.selectedRange];
+  return string != nil;
 }
 
 - (void)insert:(Tag *)tag {
@@ -646,8 +700,8 @@ static NSString *str(id value) {
 - (void)open {
   [self nextPlaceholder:NSDate.date];
   if (self.searching) self.repo = self.before;
-  // A prompt that was not sent stays with its choices.
-  if (self.prompt.string.length == 0) [self selectDefaults];
+  // A prompt that was not sent stays with its choices, and so does a panel that is still open.
+  if (self.prompt.string.length == 0 && !self.panel.visible) [self selectDefaults];
   self.searching = self.commandHeld = NO;
   [self showError:nil];
   // Just below the pointer, with the start of the text near it. There is room for the search from the
@@ -661,14 +715,18 @@ static NSString *str(id value) {
   [self refresh];
 }
 
+// A panel left open behind another app's keyboard comes to the pointer instead of closing.
 - (void)toggle {
-  if (self.panel.visible) [self.panel orderOut:nil];
+  if (self.panel.visible && self.panel.keyWindow) [self.panel orderOut:nil];
   else [self open];
 }
 
+// The panel stays open, so that files can be fetched from other apps. The release of a key that
+// is held now goes to one of them.
 - (void)windowDidResignKey:(NSNotification *)notification {
   (void)notification;
-  [self.panel orderOut:nil];
+  self.commandHeld = NO;
+  [self show];
 }
 
 - (void)textDidChange:(NSNotification *)notification {
@@ -704,7 +762,7 @@ static NSString *str(id value) {
   NSString *key = event.charactersIgnoringModifiers.lowercaseString;
   // Ctrl+V is what Claude Code pastes images with.
   BOOL paste = [key isEqual:@"v"] && (flags == NSEventModifierFlagCommand || flags == NSEventModifierFlagControl);
-  if (paste && typing == self.prompt && [self attach:NSPasteboard.generalPasteboard]) return YES;
+  if (paste && typing == self.prompt && [self paste:NSPasteboard.generalPasteboard]) return YES;
   if (flags == (NSEventModifierFlagCommand | NSEventModifierFlagShift) && [key isEqual:@"z"]) [typing.undoManager redo];
   else if (flags != NSEventModifierFlagCommand) return NO;
   else if ([key isEqual:@"\r"] && !typing.hasMarkedText && !self.searching) [self start:YES];
@@ -744,8 +802,14 @@ static NSString *str(id value) {
   self.panel.backgroundColor = NSColor.clearColor;
   self.panel.hasShadow = YES;
   self.panel.delegate = self;
-  self.panel.contentView = [Back new];
+  self.panel.movableByWindowBackground = YES;
   __weak App *weak = self;
+  Back *back = [Back new];
+  back.onDrop = ^BOOL(NSPasteboard *board) {
+    return [weak drop:board];
+  };
+  [back registerForDraggedTypes:[NSFilePromiseReceiver.readableDraggedTypes arrayByAddingObjectsFromArray:@[ NSPasteboardTypeFileURL, NSPasteboardTypePNG, NSPasteboardTypeTIFF, NSPasteboardTypeString ]]];
+  self.panel.contentView = back;
   self.panel.onKey = ^BOOL(NSEvent *event) {
     return [weak key:event];
   };
