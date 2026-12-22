@@ -222,7 +222,7 @@ GET /users と POST /users を実装する。
 - 指示内にbase branchを明記すること
 - ステップ5でscriptに `--source <派生元ブランチ>` を渡す。派生元ブランチはworktreeとしてcheckoutされている必要がある
 - 例: 「`feat/base`から派生」と指定された場合、PRは`feat/base`に向けて作成する
-- source指定がない場合（デフォルト）はmainに向けてPRを作成する
+- source が指定されていない場合 (デフォルト)、リポジトリのデフォルトブランチに対して PR を作成する
 
 preRunや完了時の手順に以下のコマンドを含める場合は、必ずAskUserQuestionで確認すること。
 
