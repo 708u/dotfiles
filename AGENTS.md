@@ -46,7 +46,7 @@ nix/
   homebrew.nix      # brew: GUI アプリ, cask, masApps
   macos-defaults.nix # system.defaults + CustomUserPreferences
   git.nix           # programs.git (settings API)
-  mise.nix          # programs.mise (node/python/terraform)
+  mise.nix          # programs.mise (node/terraform/dart)
   shell.nix         # programs.zsh, direnv, fzf, zoxide,
                     # sessionVariables, sessionPath
   symlinks.nix      # mkOutOfStoreSymlink で .config/, .claude/
@@ -88,9 +88,9 @@ list 型のオプション (`homebrew.brews` など) は共通の module と連�
 
 ### specialArgs
 
-`flake.nix` で `dotfilesDir` を
+`flake.nix` で `dotfilesDir` と `inputs` を
 `home-manager.extraSpecialArgs` に渡している。
-`shell.nix` と `symlinks.nix` で使用。
+`dotfilesDir` は `shell.nix`、`symlinks.nix`、`claude-code.nix` で使用。
 
 ### symlink の仕組み
 
@@ -112,7 +112,7 @@ nix store 経由の二段階 symlink を作成する。
 | 自作 | `.config/claude/skills/` に置く。新しい skill は git add してから `make apply` するまで配置されない |
 | plugin として配布されているもの | Claude Code の plugin で管理する |
 | nix で入れたツールに付属するもの | `externalSkills` にパッケージのソース内のパスを指定し、本体とバージョンを揃える |
-| GitHub で公開されている単体の skill | flake input (`flake = false`) で取得し、`externalSkills` に追加する。home-manager に `inputs` を渡す必要がある |
+| GitHub で公開されている単体の skill | flake input (`flake = false`) として取得し、`externalSkills` に追加する。`inputs` はすでに home-manager に渡されているため、`symlinks.nix` の引数に追加してそこから参照する |
 
 claude.ai からの同期などツールが書き込む skill は
 `~/.claude/skills` に直接作成され、リポジトリには入らない。
