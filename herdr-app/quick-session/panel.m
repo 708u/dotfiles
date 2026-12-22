@@ -518,8 +518,7 @@ static NSString *str(id value) {
 - (BOOL)drop:(NSPasteboard *)board {
   if (self.searching) [self closeSearch:YES];
   // The drag started in another app, which has the keyboard now.
-  [self.panel makeKeyAndOrderFront:nil];
-  [self.panel makeFirstResponder:self.prompt];
+  [self focus];
   BOOL files = [board canReadObjectForClasses:@[ NSURL.class ] options:@{NSPasteboardURLReadingFileURLsOnlyKey : @YES}];
   // Some apps write the file only once it is dropped.
   NSArray<NSFilePromiseReceiver *> *promises = files ? nil : [board readObjectsForClasses:@[ NSFilePromiseReceiver.class ] options:nil];
@@ -582,7 +581,7 @@ static NSString *str(id value) {
   };
   // The panel is free for the next prompt at once; a failure brings this one back.
   [self setText:@""];
-  [self.panel orderOut:nil];
+  [self close];
   [self run:@[ @"start" ] input:[NSJSONSerialization dataWithJSONObject:request options:0 error:nil] done:^(id made, NSString *error) {
     if (made) return;
     NSTextStorage *storage = self.prompt.textStorage;
@@ -710,14 +709,28 @@ static NSString *str(id value) {
   NSRect room = [self fit:NSMakeRect(mouse.x - 40, mouse.y - 16 - kRoom, kWidth, kRoom) near:mouse];
   CGFloat height = NSHeight(self.panel.frame);
   [self.panel setFrame:NSMakeRect(NSMinX(room), NSMaxY(room) - height, kWidth, height) display:YES];
+  [self focus];
+  [self refresh];
+}
+
+// The panel becomes the front app, not only the key window: a launcher that pastes, such as Raycast,
+// sends it to the front app.
+- (void)focus {
+  [NSApp activateIgnoringOtherApps:YES];
   [self.panel makeKeyAndOrderFront:nil];
   [self.panel makeFirstResponder:self.prompt];
-  [self refresh];
+}
+
+// Hiding gives the front back to the app that had it. If another app has taken it since, it stays there.
+- (void)close {
+  BOOL active = NSApp.active;
+  [self.panel orderOut:nil];
+  if (active) [NSApp hide:nil];
 }
 
 // A panel left open behind another app's keyboard comes to the pointer instead of closing.
 - (void)toggle {
-  if (self.panel.visible && self.panel.keyWindow) [self.panel orderOut:nil];
+  if (self.panel.visible && self.panel.keyWindow) [self close];
   else [self open];
 }
 
@@ -746,7 +759,7 @@ static NSString *str(id value) {
   } else if ((selector == @selector(moveUp:) && [self atEdge:YES]) || (selector == @selector(moveDown:) && [self atEdge:NO])) {
     [self openSearch:selector == @selector(moveUp:) ? -1 : 1];
   } else if (selector == @selector(cancelOperation:)) {
-    [self.panel orderOut:nil];
+    [self close];
   } else {
     return NO;
   }
@@ -773,7 +786,7 @@ static NSString *str(id value) {
   else if ([key isEqual:@"x"]) [typing cut:nil];
   else if ([key isEqual:@"v"]) [typing pasteAsPlainText:nil];
   else if ([key isEqual:@"z"]) [typing.undoManager undo];
-  else if ([key isEqual:@"w"]) [self.panel orderOut:nil];
+  else if ([key isEqual:@"w"]) [self close];
   else return NO;
   return YES;
 }
@@ -791,7 +804,7 @@ static NSString *str(id value) {
 - (void)build {
   self.repos = [NSMutableDictionary new];
   self.panel = [[Panel alloc] initWithContentRect:NSMakeRect(0, 0, kWidth, 120)
-                                        styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                                        styleMask:NSWindowStyleMaskBorderless
                                           backing:NSBackingStoreBuffered
                                             defer:NO];
   self.panel.level = NSFloatingWindowLevel;
