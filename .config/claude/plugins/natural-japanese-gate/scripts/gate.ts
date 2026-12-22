@@ -42,6 +42,7 @@ type ToolInput = Edit & {
   label?: string;
   root?: string;
   files?: unknown;
+  session_id?: string;
 };
 
 type HookInput = {
@@ -513,6 +514,15 @@ export function isMcpWrite(tool: string): boolean {
   return verb !== undefined && MCP_WRITE.has(verb);
 }
 
+// Claude Code Project の会話への報告は Claude Code を操作する本人しか読まないため、natural-japanese の対象外である。
+function isProjectReport(tool: string, input: ToolInput): boolean {
+  return (
+    tool === "mcp__hearthbot__update_progress_checklist" ||
+    (tool === "mcp__claude-code-remote__send_message" &&
+      input.session_id === "@parent")
+  );
+}
+
 function strings(value: unknown): string[] {
   if (typeof value === "string") return [value];
   if (Array.isArray(value)) return value.flatMap(strings);
@@ -585,7 +595,7 @@ export function run(raw: string, store: string): HookOutput | undefined {
     if (input.action !== "reply") return;
     check("text", input.text ?? "");
   } else if (tool.startsWith("mcp__")) {
-    if (!isMcpWrite(tool)) return;
+    if (!isMcpWrite(tool) || isProjectReport(tool, input)) return;
     check("text", strings(input).join("\n"));
   } else {
     return;

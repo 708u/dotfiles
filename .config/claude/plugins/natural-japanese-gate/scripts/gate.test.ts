@@ -441,6 +441,24 @@ describe("Artifact と MCP", () => {
     expect(decide(tool, { text: "候補者の一覧を新しく作る" })).toBe("deny");
   });
 
+  test.each([
+    ["mcp__claude-code-remote__send_message", { session_id: "@parent" }],
+    ["mcp__hearthbot__update_progress_checklist", {}],
+  ])("project の会話への報告はチェックしない: %s", (tool, target) => {
+    expect(
+      decide(tool, { ...target, message: "候補者の一覧を新しく作る" }),
+    ).toBe("allow");
+  });
+
+  test("同じツールで project 以外の session に送るメッセージはチェックする", () => {
+    expect(
+      decide("mcp__claude-code-remote__send_message", {
+        session_id: "session_other",
+        message: "候補者の一覧を新しく作る",
+      }),
+    ).toBe("deny");
+  });
+
   test("別の送信先に送る同じ文は、再試行として通さない", () => {
     const send = (channel: string) =>
       decide("mcp__claude_ai_Slack__slack_send_message", {
