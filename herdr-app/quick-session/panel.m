@@ -693,11 +693,13 @@ static NSString *str(id value) {
 // Fills in the choices and lays everything out. Only the prompt and the search change the height, and
 // the panel grows downwards: its top edge stays where it opened.
 - (void)show {
+  // The text view pads its lines, so it starts that much further left to line up with the choices.
+  CGFloat padding = self.prompt.textContainer.lineFragmentPadding, inner = kWidth - 2 * kPad, y = kPad - 2;
+  // Set here rather than by autoresizing, which makes it twice as wide when built with an older SDK.
+  [self.prompt setFrameSize:NSMakeSize(inner + 2 * padding, NSHeight(self.prompt.frame))];
   [self.prompt.layoutManager ensureLayoutForTextContainer:self.prompt.textContainer];
   CGFloat used = ceil(NSHeight([self.prompt.layoutManager usedRectForTextContainer:self.prompt.textContainer]));
-  CGFloat height = MIN(MAX(used, kMinText), kMaxText), inner = kWidth - 2 * kPad, y = kPad - 2;
-  // The text view pads its lines, so it starts that much further left to line up with the choices.
-  CGFloat padding = self.prompt.textContainer.lineFragmentPadding;
+  CGFloat height = MIN(MAX(used, kMinText), kMaxText);
   self.scroll.frame = NSMakeRect(kPad - padding, y, inner + 2 * padding, height);
   y += height + 16;
 
@@ -941,7 +943,7 @@ static NSString *str(id value) {
   self.prompt.automaticSpellingCorrectionEnabled = NO;
   self.prompt.textContainerInset = NSZeroSize;
   self.prompt.verticallyResizable = YES;
-  self.prompt.autoresizingMask = NSViewWidthSizable;
+  self.prompt.autoresizingMask = NSViewNotSizable;
   self.prompt.maxSize = NSMakeSize(CGFLOAT_MAX, CGFLOAT_MAX);
   self.scroll = [NSScrollView new];
   self.scroll.drawsBackground = NO;
