@@ -1,5 +1,6 @@
 import { claudeArgv } from "../mods/open-space/claude.ts";
 import { basename } from "../mods/open-space/repos.ts";
+import type { PastedFile } from "./files.ts";
 
 export interface StartRequest {
   path: string;
@@ -7,6 +8,7 @@ export interface StartRequest {
   priority: string;
   agent: boolean;
   prompt: string;
+  files: PastedFile[];
   // Brings Herdr to the front on the new space instead of leaving it in the background.
   show: boolean;
 }

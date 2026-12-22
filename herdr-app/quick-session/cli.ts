@@ -2,12 +2,15 @@
 //   bun cli.ts state            the defaults, the machines, the repositories of the default machine, and the placeholders
 //   bun cli.ts repos <machine>  the repositories of a machine ("" is this computer)
 //   bun cli.ts start            starts the session described by the JSON on stdin
+import { rm } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { terminalAddress } from "../mods/open-space/address.ts";
-import { LIST_SCRIPT, parseRepoList } from "../mods/open-space/repos.ts";
+import { LIST_SCRIPT, basename, parseRepoList } from "../mods/open-space/repos.ts";
 import type { Repo } from "../mods/open-space/repos.ts";
 import { NO_DEFAULTS, findRepo, parseDefaults } from "./defaults.ts";
+import { PART, RECEIVE_SCRIPT, deliveredName, mentionable, withMentions } from "./files.ts";
+import type { PastedFile } from "./files.ts";
 import { PLACEHOLDERS } from "./placeholders.ts";
 import { spaceNewArgs } from "./start.ts";
 import type { StartRequest } from "./start.ts";
@@ -15,8 +18,11 @@ import type { StartRequest } from "./start.ts";
 const HERDR = "/opt/homebrew/bin/herdr-app";
 const HC = Bun.env.QUICK_SESSION_HC ?? "hc";
 
-async function run(...argv: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
-  const proc = Bun.spawn(argv, { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+const run = (...argv: string[]) => feed(null, ...argv);
+
+// Runs a program with the bytes as its stdin.
+async function feed(input: Uint8Array | null, ...argv: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+  const proc = Bun.spawn(argv, { stdin: input ?? "ignore", stdout: "pipe", stderr: "pipe" });
   const [stdout, stderr] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
   return { code: await proc.exited, stdout, stderr };
 }
@@ -73,14 +79,34 @@ async function state() {
   return { defaults: { ...defaults, repo }, machines: known, repos: list, placeholders: PLACEHOLDERS, error };
 }
 
+// The path of the file on the machine the session runs on.
+async function deliver(file: PastedFile, index: number, machine: string | null): Promise<string> {
+  if (!machine && !file.temporary && mentionable(file.path)) return file.path;
+  const receive = ["sh", "-c", RECEIVE_SCRIPT, "sh", deliveredName(file.path, Date.now(), index)];
+  const argv = machine ? [HC, "exec", "-i", "--on", machine, "--timeout", "120", "--", ...receive] : receive;
+  const content = Bun.file(file.path);
+  let path = "";
+  // At least once, so an empty file arrives too.
+  for (let at = 0; at === 0 || at < content.size; at += PART) {
+    // As bytes: Bun gives a program the whole file for a slice of one.
+    const r = await feed(await content.slice(at, at + PART).bytes(), ...argv);
+    if (r.code !== 0 || !r.stdout) throw new Error((machine ?? hostname()) + " に " + basename(file.path) + " を送れない");
+    path = r.stdout;
+  }
+  return path;
+}
+
 async function start(request: StartRequest) {
   await startHerdr();
-  const r = await run(HERDR, ...spaceNewArgs(request));
+  const paths = await Promise.all(request.files.map((file, i) => deliver(file, i, request.machine)));
+  const r = await run(HERDR, ...spaceNewArgs({ ...request, prompt: withMentions(request.prompt, paths) }));
   let made: { space?: string; terminal?: string; error?: string } = {};
   try {
     made = JSON.parse(r.stdout) as typeof made;
   } catch {}
   if (r.code !== 0 || !made.space) throw new Error(made.error ?? (r.stderr.trim() || "space.new failed"));
+  // Kept until here: the panel brings a prompt that failed back with its files.
+  await Promise.all(request.files.filter((file) => file.temporary).map((file) => rm(file.path, { force: true })));
   if (request.show) {
     await run(HERDR, "do", "space.select", "--id", made.space);
     await run("/usr/bin/open", "-b", "dev.herdr.app");

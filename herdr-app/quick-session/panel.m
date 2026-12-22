@@ -94,6 +94,37 @@ static NSString *str(id value) {
 }
 @end
 
+// A pasted file in the prompt: a tag with a thumbnail and a name, deleted like a character.
+@interface Tag : NSTextAttachment
+@property(copy) NSString *path;
+// Written by the panel, so cli.ts removes it after use.
+@property BOOL temporary;
+@end
+
+@implementation Tag
+- (instancetype)initWithPath:(NSString *)path temporary:(BOOL)temporary {
+  self = [super initWithData:nil ofType:nil];
+  self.path = path;
+  self.temporary = temporary;
+  NSImage *content = [[NSImage alloc] initWithContentsOfFile:path];
+  NSImage *picture = content.valid && content.size.width > 0 ? content : [NSWorkspace.sharedWorkspace iconForFile:path];
+  NSDictionary *look = style([NSFont systemFontOfSize:12], INK);
+  NSString *name = temporary ? @"画像" : path.lastPathComponent;
+  // As high as a line of the prompt, so pasting doesn't move what is below.
+  CGFloat text = MIN(ceil([name sizeWithAttributes:look].width), 160), height = 20;
+  CGFloat side = MIN(MAX(round(16 * picture.size.width / picture.size.height), 12), 32);
+  self.image = [NSImage imageWithSize:NSMakeSize(side + text + 19, height) flipped:YES drawingHandler:^BOOL(NSRect bounds) {
+    [EDGE setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(1, 0, NSWidth(bounds) - 3, height) xRadius:5 yRadius:5] fill];
+    [picture drawInRect:NSMakeRect(4, 2, side, 16) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+    [name drawInRect:NSMakeRect(side + 10, 2, text, 16) withAttributes:look];
+    return YES;
+  }];
+  self.bounds = NSMakeRect(0, -4, side + text + 19, height);
+  return self;
+}
+@end
+
 // A choice or an action with its key below. It keeps the frame it is given, whatever its text.
 @interface Word : NSView
 @property(nonatomic, copy) NSString *text, *key;
@@ -420,11 +451,69 @@ static NSString *str(id value) {
   return YES;
 }
 
+#pragma mark pasted files
+
+// Puts in what the pasteboard holds other than text, and tells whether there was anything.
+- (BOOL)attach:(NSPasteboard *)board {
+  NSArray<NSURL *> *urls = [board readObjectsForClasses:@[ NSURL.class ] options:@{NSPasteboardURLReadingFileURLsOnlyKey : @YES}];
+  if (urls.count) {
+    for (NSURL *url in urls) {
+      NSNumber *file = nil;
+      [url getResourceValue:&file forKey:NSURLIsRegularFileKey error:nil];
+      if (file.boolValue) [self insert:[[Tag alloc] initWithPath:url.path temporary:NO]];
+      else [self showError:@"フォルダは貼り付けられません。中のファイルを選んでください"];
+    }
+    return YES;
+  }
+  // Copied cells and formatted text come with a picture of themselves; their text is what is meant.
+  if ([board availableTypeFromArray:@[ NSPasteboardTypeString ]]) return NO;
+  NSData *png = [board dataForType:NSPasteboardTypePNG];
+  if (!png) {
+    NSData *tiff = [board dataForType:NSPasteboardTypeTIFF];
+    png = tiff ? [[NSBitmapImageRep imageRepWithData:tiff] representationUsingType:NSBitmapImageFileTypePNG properties:@{}] : nil;
+  }
+  if (!png) return NO;
+  NSString *folder = [NSTemporaryDirectory() stringByAppendingPathComponent:@"quick-session"];
+  NSString *path = [folder stringByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"png"]];
+  [NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:@{NSFilePosixPermissions : @0700} error:nil];
+  if ([png writeToFile:path atomically:YES]) [self insert:[[Tag alloc] initWithPath:path temporary:YES]];
+  else [self showError:@"画像を保存できませんでした"];
+  return YES;
+}
+
+- (void)insert:(Tag *)tag {
+  NSRange range = self.prompt.selectedRange;
+  NSMutableAttributedString *string = [[NSAttributedString attributedStringWithAttachment:tag] mutableCopy];
+  [string addAttributes:self.plain range:NSMakeRange(0, string.length)];
+  if (![self.prompt shouldChangeTextInRange:range replacementString:string.string]) return;
+  [self.prompt.textStorage replaceCharactersInRange:range withAttributedString:string];
+  [self.prompt didChangeText];
+  self.prompt.selectedRange = NSMakeRange(range.location + string.length, 0);
+  self.prompt.typingAttributes = self.plain;
+  [self.prompt scrollRangeToVisible:self.prompt.selectedRange];
+}
+
+- (NSDictionary *)plain {
+  return @{NSFontAttributeName : [NSFont systemFontOfSize:18], NSForegroundColorAttributeName : NSColor.whiteColor};
+}
+
 #pragma mark start
 
 - (void)start:(BOOL)show {
   NSString *path = self.path;
-  NSString *typed = [self.prompt.string stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  NSMutableAttributedString *draft = [self.prompt.textStorage mutableCopy];
+  // A tag that was copied and pasted as text leaves its character without the file.
+  for (NSUInteger i = draft.length; i-- > 0;) {
+    if ([draft.string characterAtIndex:i] == NSAttachmentCharacter && ![draft attribute:NSAttachmentAttributeName atIndex:i effectiveRange:NULL]) [draft deleteCharactersInRange:NSMakeRange(i, 1)];
+  }
+  NSString *typed = [draft.string stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  // In the order of their characters in the text, which cli.ts replaces with where the files end up.
+  NSMutableArray<NSDictionary *> *files = [NSMutableArray new];
+  [draft enumerateAttribute:NSAttachmentAttributeName inRange:NSMakeRange(0, draft.length) options:0 usingBlock:^(Tag *tag, NSRange range, BOOL *stop) {
+    (void)range;
+    (void)stop;
+    if (tag) [files addObject:@{@"path" : tag.path, @"temporary" : @(tag.temporary)}];
+  }];
   if (!self.repos[self.machine]) return [self showError:@"repository の一覧を読み込んでいます。少し待ってからもう一度押してください"];
   if (!path) return [self showError:self.repo.length ? [NSString stringWithFormat:@"%@ に %@ がありません。⌘R で選んでください", self.machineLabel, self.repo] : @"⌘R で repository を選んでください"];
   if (!self.agent && typed.length) return [self showError:@"shell には文章を渡せません。⇧⇥ で Claude Code に切り替えてください"];
@@ -434,6 +523,7 @@ static NSString *str(id value) {
     @"priority" : [NSString stringWithFormat:@"P%ld", (long)self.priority + 1],
     @"agent" : @(self.agent),
     @"prompt" : typed,
+    @"files" : files,
     @"show" : @(show),
   };
   // The panel is free for the next prompt at once; a failure brings this one back.
@@ -441,8 +531,10 @@ static NSString *str(id value) {
   [self.panel orderOut:nil];
   [self run:@[ @"start" ] input:[NSJSONSerialization dataWithJSONObject:request options:0 error:nil] done:^(id made, NSString *error) {
     if (made) return;
-    NSString *next = self.prompt.string;
-    [self setText:next.length ? [NSString stringWithFormat:@"%@\n\n%@", typed, next] : typed];
+    NSTextStorage *storage = self.prompt.textStorage;
+    if (storage.length) [storage insertAttributedString:[[NSAttributedString alloc] initWithString:@"\n\n" attributes:self.plain] atIndex:0];
+    [storage insertAttributedString:draft atIndex:0];
+    self.prompt.selectedRange = NSMakeRange(storage.length, 0);
     if (!self.panel.visible) [self open];
     [self showError:error];
   }];
@@ -457,6 +549,7 @@ static NSString *str(id value) {
 
 - (void)setText:(NSString *)string {
   self.prompt.string = string;
+  self.prompt.typingAttributes = self.plain;
   [self show];
 }
 
@@ -609,6 +702,9 @@ static NSString *str(id value) {
   NSTextView *typing = (NSTextView *)self.panel.firstResponder;
   NSEventModifierFlags flags = event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask & ~(NSEventModifierFlagCapsLock | NSEventModifierFlagNumericPad | NSEventModifierFlagFunction);
   NSString *key = event.charactersIgnoringModifiers.lowercaseString;
+  // Ctrl+V is what Claude Code pastes images with.
+  BOOL paste = [key isEqual:@"v"] && (flags == NSEventModifierFlagCommand || flags == NSEventModifierFlagControl);
+  if (paste && typing == self.prompt && [self attach:NSPasteboard.generalPasteboard]) return YES;
   if (flags == (NSEventModifierFlagCommand | NSEventModifierFlagShift) && [key isEqual:@"z"]) [typing.undoManager redo];
   else if (flags != NSEventModifierFlagCommand) return NO;
   else if ([key isEqual:@"\r"] && !typing.hasMarkedText && !self.searching) [self start:YES];

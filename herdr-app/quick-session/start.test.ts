@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { spaceNewArgs } from "./start.ts";
 import type { StartRequest } from "./start.ts";
 
-const request: StartRequest = { path: "/r/x.com/o/a", machine: null, priority: "P2", agent: true, prompt: "do it", show: false };
+const request: StartRequest = { path: "/r/x.com/o/a", machine: null, priority: "P2", agent: true, prompt: "do it", files: [], show: false };
 const value = (args: string[], name: string) => args[args.indexOf(name) + 1];
 
 test("starts Claude Code with the prompt on this computer, in the background", () => {
