@@ -1,5 +1,5 @@
-import { claudeArgv } from "../mods/open-space/claude.ts";
-import { basename } from "../mods/open-space/repos.ts";
+import { claudeArgv } from "./claude.ts";
+import { basename } from "./repos.ts";
 import type { PastedFile } from "./files.ts";
 
 export interface StartRequest {

@@ -1,4 +1,4 @@
-import type { Repo } from "../mods/open-space/repos.ts";
+import type { Repo } from "./repos.ts";
 
 const PRIORITIES = ["P1", "P2", "P3"];
 

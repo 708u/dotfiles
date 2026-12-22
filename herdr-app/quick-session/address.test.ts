@@ -1,15 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { machineOf, terminalAddress } from "./address.js";
-
-describe("machineOf", () => {
-  test("is null for a terminal on this computer", () => {
-    expect(machineOf("t1")).toBeNull();
-  });
-
-  test("names the machine of a remote terminal", () => {
-    expect(machineOf("server/t1")).toBe("server");
-  });
-});
+import { terminalAddress } from "./address.ts";
 
 describe("terminalAddress", () => {
   test("adds the machine to a remote terminal id", () => {

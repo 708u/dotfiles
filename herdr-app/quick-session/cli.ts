@@ -6,13 +6,13 @@
 import { rm } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
-import { terminalAddress } from "../mods/open-space/address.ts";
-import { LIST_SCRIPT, basename, parseRepoList, repoName } from "../mods/open-space/repos.ts";
-import type { Repo } from "../mods/open-space/repos.ts";
+import { terminalAddress } from "./address.ts";
 import { NO_DEFAULTS, findRepo, parseDefaults } from "./defaults.ts";
 import { PART, RECEIVE_SCRIPT, deliveredName, mentionable, withMentions } from "./files.ts";
 import type { PastedFile } from "./files.ts";
 import { PLACEHOLDERS } from "./placeholders.ts";
+import { LIST_SCRIPT, basename, parseRepoList, repoName } from "./repos.ts";
+import type { Repo } from "./repos.ts";
 import { spaceNewArgs } from "./start.ts";
 import type { StartRequest } from "./start.ts";
 

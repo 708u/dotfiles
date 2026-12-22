@@ -2,12 +2,12 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { claudeArgv } from "./claude.js";
+import { claudeArgv } from "./claude.ts";
 
 let home: string;
 
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), "open-space-claude-"));
+  home = mkdtempSync(join(tmpdir(), "quick-session-claude-"));
   mkdirSync(join(home, "bin"));
   // Reports the account and the arguments it was started with instead of starting Claude Code.
   writeFileSync(join(home, "bin", "claude"), '#!/bin/sh\nprintf "%s\\n" "$CLAUDE_CONFIG_DIR" "$@"\n');
@@ -17,7 +17,7 @@ beforeEach(() => {
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
 function startedWith(prompt = ""): { account: string; args: string } {
-  const env = { ...process.env, HOME: home, PATH: `${home}/bin:${process.env.PATH}` };
+  const env: Record<string, string | undefined> = { ...process.env, HOME: home, PATH: `${home}/bin:${process.env.PATH}` };
   delete env.CLAUDE_CONFIG_DIR;
   const [account, ...args] = Bun.spawnSync(claudeArgv(prompt), { env }).stdout.toString().split("\n");
   return { account, args: args.join("\n").trimEnd() };
