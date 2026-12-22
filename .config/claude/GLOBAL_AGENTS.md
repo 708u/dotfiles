@@ -187,7 +187,7 @@ PR 番号は `gh pr view --json number -q '.number'` で確認する。ブラン
 
 ### failしたCIの修正
 
-CI jobやworkflow自体を修正した場合のみ適用。通常のコード変更は localのtestで完結させる。修正をpushした後はCIをwatchし、failしたら通るまで対応する。
+これは CI のジョブやワークフローを変更する PR だけでなく、すべての PR に適用される。push した後は、「PR の変化を待つ」に従って CI を監視する。CI が失敗した場合は、成功するまで修正を続ける。
 
 ### PR上にcommentするとき
 
