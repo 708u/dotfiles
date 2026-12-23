@@ -13,7 +13,12 @@ test("puts the commands of Claude Code itself last", () => {
 
 test("gives the description on one line without its source", () => {
   const skills = parseSkills(answer([{ name: "a", description: "first\n  second (user)", descriptionEnding: " (user)" }]));
-  expect(skills).toEqual([{ name: "a", description: "first second", builtin: false }]);
+  expect(skills).toEqual([{ name: "a", description: "first second", builtin: false, own: false }]);
+});
+
+test("tells what comes from the folder", () => {
+  const skills = parseSkills(answer([{ name: "a", source: "project" }, { name: "b", source: "user" }, { name: "c:d" }]));
+  expect(skills?.map((s) => s.own)).toEqual([true, false, false]);
 });
 
 test("leaves out internal commands", () => {

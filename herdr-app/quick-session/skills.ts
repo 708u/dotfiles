@@ -6,7 +6,12 @@ export interface Skill {
   description: string;
   // Comes with Claude Code itself.
   builtin: boolean;
+  // Comes from the folder, so other folders on the machine don't have it.
+  own: boolean;
 }
+
+// The sources that depend on the folder. Workflows come from the user's settings too, and nothing tells which.
+const OWN = ["project", "workflow"];
 
 // Claude Code answers this request with its commands before it calls the model.
 const REQUEST = JSON.stringify({ type: "control_request", request_id: "skills", request: { subtype: "initialize" } });
@@ -28,6 +33,7 @@ interface Command {
   description?: string;
   // The source Claude Code adds to the end of the description.
   descriptionEnding?: string;
+  source?: string;
   builtin?: boolean;
 }
 
@@ -55,7 +61,7 @@ export function parseSkills(stdout: string): Skill[] | null {
     const skills = commands
       // Commands Claude Code runs itself.
       .filter((c) => !c.name.startsWith("__"))
-      .map((c) => ({ name: c.name, description: describe(c), builtin: c.builtin === true }));
+      .map((c) => ({ name: c.name, description: describe(c), builtin: c.builtin === true, own: OWN.includes(c.source ?? "") }));
     return [...skills.filter((s) => !s.builtin), ...skills.filter((s) => s.builtin)];
   }
   return null;

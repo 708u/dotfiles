@@ -442,9 +442,14 @@ static NSString *str(id value) {
 @property NSArray<NSDictionary *> *placeholders;
 // By machine name, "" for this computer.
 @property NSMutableDictionary<NSString *, NSArray<NSDictionary *> *> *repos;
-// By machine and folder, and the ones asked for since the panel opened.
-@property NSMutableDictionary<NSArray<NSString *> *, NSArray<NSDictionary *> *> *skills;
-@property NSMutableSet<NSArray<NSString *> *> *asked;
+// By machine and folder, and without a folder those every folder of the machine has.
+@property NSMutableDictionary<NSString *, NSArray<NSDictionary *> *> *skills;
+// The folders asked for since the panel opened, and those whose answer is still to come.
+@property NSMutableSet<NSString *> *asked, *loading;
+// Why the last answer did not come, by the same key.
+@property NSMutableDictionary<NSString *, NSString *> *failures;
+// The slash word the skills were last matched with.
+@property NSString *matched;
 @property NSString *machine, *repo;
 @property NSInteger priority;
 @property BOOL agent;
@@ -676,23 +681,42 @@ static NSString *str(id value) {
   return NSMakeRange(from, at.location - from);
 }
 
+static NSString *skillKey(NSString *machine, NSString *path) {
+  return [NSString stringWithFormat:@"%@\t%@", machine, path];
+}
+
+- (BOOL)shown {
+  return self.panel.visible;
+}
+
 // Brings the skills in line with the prompt and the repository.
 - (void)suggest {
   NSRange word = self.slashWord;
-  NSString *path = self.path;
+  NSString *path = self.path, *key = skillKey(self.machine, path ?: @"");
   self.suggesting = NO;
   if (word.location == NSNotFound) self.dismissed = NO;
+  // Claude Code takes seconds to answer, so a folder that was never asked for is asked for before a
+  // slash is typed. The search passes over repositories that are not meant.
+  if (path && self.shown && self.agent && !self.searching && !self.skills[key]) [self loadSkills:path];
   if (word.location == NSNotFound || !path || self.dismissed) return;
-  [self loadSkills:@[ self.machine, path ]];
-  NSArray<NSDictionary *> *known = self.skills[@[ self.machine, path ]];
+  [self loadSkills:path];
+  NSArray<NSDictionary *> *known = self.skills[key] ?: self.skills[skillKey(self.machine, @"")];
   NSString *string = self.prompt.string;
   BOOL first = [[string substringToIndex:word.location] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length == 0;
-  NSArray *rows = [self skillsIn:known for:[string substringWithRange:word].lowercaseString first:first];
+  NSString *typed = [string substringWithRange:word].lowercaseString;
+  NSArray *rows = [self skillsIn:known for:typed first:first];
   if (![rows isEqual:self.skillList.rows]) {
+    // An answer that comes in while the list is open must not put another skill under Enter.
+    NSString *selected = [typed isEqual:self.matched] && self.skillList.rows.count ? self.skillList.rows[self.skillList.at][@"name"] : nil;
+    NSUInteger at = selected ? [[rows valueForKey:@"name"] indexOfObject:selected] : NSNotFound;
     self.skillList.rows = rows;
-    self.skillList.top = self.skillList.at = 0;
+    self.skillList.top = 0;
+    self.skillList.at = at == NSNotFound ? 0 : at;
   }
-  self.suggesting = !known || rows.count;
+  self.matched = typed;
+  // It can have failed before the slash, when nobody was waiting for it.
+  if (self.failures[key]) self.errorLine.stringValue = self.failures[key];
+  self.suggesting = rows.count || (!known && [self.loading containsObject:key]);
 }
 
 // The exact name comes first, then a plugin's skill by its own name, then names that start with the
@@ -713,15 +737,39 @@ static NSString *str(id value) {
 }
 
 // Asks once each time the panel is open; what was known before shows until the answer comes.
-- (void)loadSkills:(NSArray<NSString *> *)folder {
-  if ([self.asked containsObject:folder]) return;
-  [self.asked addObject:folder];
-  [self run:[@[ @"skills" ] arrayByAddingObjectsFromArray:folder] input:nil done:^(NSArray *list, NSString *error) {
-    BOOL waited = self.suggesting && [folder isEqual:@[ self.machine, self.path ?: @"" ]];
-    self.skills[folder] = list ?: self.skills[folder] ?: @[];
-    if (error && waited) [self showError:error];
-    else [self show];
+- (void)loadSkills:(NSString *)path {
+  NSString *machine = self.machine, *key = skillKey(machine, path);
+  if ([self.asked containsObject:key] || [self.loading containsObject:key]) return;
+  [self.asked addObject:key];
+  [self.loading addObject:key];
+  [self run:@[ @"skills", machine, path ] input:nil done:^(NSArray<NSDictionary *> *list, NSString *error) {
+    [self.loading removeObject:key];
+    self.failures[key] = error;
+    if (list && ![list isEqual:self.skills[key]]) {
+      self.skills[key] = list;
+      self.skills[skillKey(machine, @"")] = [list filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"own == NO"]];
+      [self saveSkills];
+    }
+    [self show];
   }];
+}
+
+- (NSURL *)skillsFile {
+  NSURL *caches = [NSFileManager.defaultManager URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject;
+  return [caches URLByAppendingPathComponent:@"dev.708u.quick-session/skills.plist"];
+}
+
+// Kept on disk, so the first slash after a restart has its skills too.
+- (void)saveSkills {
+  NSData *data = [NSPropertyListSerialization dataWithPropertyList:self.skills format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
+  [NSFileManager.defaultManager createDirectoryAtURL:self.skillsFile.URLByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+  [data writeToURL:self.skillsFile atomically:YES];
+}
+
+- (NSMutableDictionary *)savedSkills {
+  NSData *data = [NSData dataWithContentsOfURL:self.skillsFile];
+  id saved = data ? [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:NULL error:nil] : nil;
+  return [saved isKindOfClass:NSDictionary.class] ? [saved mutableCopy] : [NSMutableDictionary new];
 }
 
 - (void)pickSkill {
@@ -1265,8 +1313,10 @@ static NSString *str(id value) {
 
 - (void)build {
   self.repos = [NSMutableDictionary new];
-  self.skills = [NSMutableDictionary new];
+  self.skills = self.savedSkills;
   self.asked = [NSMutableSet new];
+  self.loading = [NSMutableSet new];
+  self.failures = [NSMutableDictionary new];
   self.files = @[];
   self.panel = [[Panel alloc] initWithContentRect:NSMakeRect(0, 0, kWidth, 120)
                                         styleMask:NSWindowStyleMaskBorderless
