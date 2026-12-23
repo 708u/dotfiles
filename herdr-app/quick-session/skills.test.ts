@@ -41,12 +41,35 @@ beforeEach(() => {
 
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
+function askedIn(folder: string): { cwd: string; args: string; request: string } {
+  mkdirSync(folder, { recursive: true });
+  const env: Record<string, string | undefined> = { ...process.env, HOME: home, PATH: `${home}/bin:${process.env.PATH}` };
+  delete env.CLAUDE_CONFIG_DIR;
+  const [cwd, args, request] = Bun.spawnSync(skillsArgv(folder), { env }).stdout.toString().split("\n");
+  return { cwd, args, request };
+}
+
+const trust = (projects: Record<string, unknown>) => writeFileSync(join(home, ".claude.json"), JSON.stringify({ projects }));
+
 test("asks in the folder, with hooks off", () => {
   const folder = join(home, "it's a $HOME");
-  mkdirSync(folder);
-  const env = { ...process.env, HOME: home, PATH: `${home}/bin:${process.env.PATH}` };
-  const [cwd, args, request] = Bun.spawnSync(skillsArgv(folder), { env }).stdout.toString().split("\n");
+  const { cwd, args, request } = askedIn(folder);
   expect(cwd).toBe(folder);
   expect(args).toContain('--settings {"disableAllHooks":true}');
   expect(JSON.parse(request)).toMatchObject({ type: "control_request", request: { subtype: "initialize" } });
+});
+
+test("reads the settings of a trusted folder", () => {
+  const folder = join(home, "it's a $HOME");
+  trust({ [folder]: { hasTrustDialogAccepted: true } });
+  expect(askedIn(folder).args).toContain("--setting-sources user,project,local ");
+});
+
+test("leaves out the settings of a folder that is not known to be trusted", () => {
+  const folder = join(home, "a");
+  expect(askedIn(folder).args).toContain("--setting-sources user ");
+  trust({ [folder]: { hasTrustDialogAccepted: false }, [join(home, "b")]: { hasTrustDialogAccepted: true } });
+  expect(askedIn(folder).args).toContain("--setting-sources user ");
+  writeFileSync(join(home, ".claude.json"), "{");
+  expect(askedIn(folder).args).toContain("--setting-sources user ");
 });

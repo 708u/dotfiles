@@ -11,9 +11,15 @@ export interface Skill {
 // Claude Code answers this request with its commands before it calls the model.
 const REQUEST = JSON.stringify({ type: "control_request", request_id: "skills", request: { subtype: "initialize" } });
 
-// Hooks are off because -p skips the trust dialog, and typing a slash must not run what a repository brings.
-const SKILLS_SCRIPT = ACCOUNT_SCRIPT + 'cd "$1" && printf "%s\\n" "$2" | claude -p --input-format stream-json --output-format stream-json ' +
-  "--verbose --no-session-persistence --strict-mcp-config --settings '{\"disableAllHooks\":true}'";
+// -p skips the trust dialog, and a repository's settings can name programs that run at start. So they
+// are only read in a folder that was trusted in Claude Code; any other gets the user's own skills.
+const TRUST_SCRIPT = 'sources=user; jq -e --arg d "$(pwd -P)" ".projects[\\$d].hasTrustDialogAccepted == true" ' +
+  '"${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json" >/dev/null 2>&1 && sources=user,project,local; ';
+
+// Hooks are of no use to the answer.
+const SKILLS_SCRIPT = ACCOUNT_SCRIPT + 'cd "$1" || exit; ' + TRUST_SCRIPT +
+  'printf "%s\\n" "$2" | claude -p --input-format stream-json --output-format stream-json --verbose --no-session-persistence ' +
+  "--strict-mcp-config --setting-sources \"$sources\" --settings '{\"disableAllHooks\":true}'";
 
 export const skillsArgv = (folder: string): string[] => ["sh", "-c", SKILLS_SCRIPT, "sh", folder, REQUEST];
 
