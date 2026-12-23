@@ -2,7 +2,7 @@
 let
   panel = pkgs.runCommandCC "quick-session" { } ''
     mkdir -p $out/bin
-    $CC -fobjc-arc -Wall -Wextra -Werror -DGEIST='"${pkgs.geist-font}/share/fonts/opentype"' -framework Cocoa -framework Carbon ${../herdr-app/quick-session/panel.m} -o $out/bin/quick-session
+    $CC -fobjc-arc -Wall -Wextra -Werror -framework Cocoa -framework Carbon ${../herdr-app/quick-session/panel.m} -o $out/bin/quick-session
   '';
 in
 {
