@@ -2,6 +2,7 @@
 //   bun cli.ts state            the defaults, the machines, the repositories of the default machine, and the placeholders
 //   bun cli.ts repos <machine>  the repositories of a machine ("" is this computer)
 //   bun cli.ts origin <machine> <folder>  the repositories of a machine, and the one the folder belongs to
+//   bun cli.ts skills <machine> <folder>  the skills and commands Claude Code offers in a folder
 //   bun cli.ts start            starts the session described by the JSON on stdin
 import { rm } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
@@ -13,6 +14,8 @@ import type { PastedFile } from "./files.ts";
 import { PLACEHOLDERS } from "./placeholders.ts";
 import { LIST_SCRIPT, basename, parseRepoList, repoName } from "./repos.ts";
 import type { Repo } from "./repos.ts";
+import { parseSkills, skillsArgv } from "./skills.ts";
+import type { Skill } from "./skills.ts";
 import { spaceNewArgs } from "./start.ts";
 import type { StartRequest } from "./start.ts";
 
@@ -45,6 +48,9 @@ async function startHerdr() {
 const runOn = (machine: string | null, ...argv: string[]) =>
   machine ? run(HC, "exec", "--on", machine, "--timeout", "10", "--", ...argv) : run(...argv);
 
+// Starting Claude Code on a machine that has not run it for a while takes most of the usual limit.
+const SKILLS_TIMEOUT = "30";
+
 async function listed(machine: string | null): Promise<{ root: string | null; repos: Repo[] }> {
   const r = await runOn(machine, "sh", "-c", LIST_SCRIPT);
   if (r.code !== 0) throw new Error((machine ?? hostname()) + " の repository を読み込めない");
@@ -61,6 +67,15 @@ async function origin(machine: string | null, folder: string | null): Promise<{ 
   ]);
   const name = git?.code === 0 && list.root ? repoName(git.stdout, list.root) : null;
   return { repos: list.repos, repo: list.repos.find((r) => r.name === name)?.name ?? null };
+}
+
+async function skills(machine: string | null, folder: string): Promise<Skill[]> {
+  const argv = skillsArgv(folder);
+  // launchd starts the panel without the PATH that holds claude; hc brings its own on another machine.
+  const r = await (machine ? run(HC, "exec", "--on", machine, "--timeout", SKILLS_TIMEOUT, "--", ...argv) : run("/bin/zsh", "-lc", 'exec "$@"', "zsh", ...argv));
+  const list = parseSkills(r.stdout);
+  if (!list) throw new Error((machine ?? hostname()) + " の skill を読み込めない");
+  return list;
 }
 
 async function machines(): Promise<{ name: string | null; label: string }[]> {
@@ -136,8 +151,9 @@ try {
   if (command === "state") console.log(JSON.stringify(await state()));
   else if (command === "repos") console.log(JSON.stringify(await repos(arg || null)));
   else if (command === "origin") console.log(JSON.stringify(await origin(arg || null, folder || null)));
+  else if (command === "skills") console.log(JSON.stringify(await skills(arg || null, folder)));
   else if (command === "start") console.log(JSON.stringify(await start((await Bun.stdin.json()) as StartRequest)));
-  else throw new Error("usage: bun cli.ts state|repos <machine>|origin <machine> <folder>|start");
+  else throw new Error("usage: bun cli.ts state|repos <machine>|origin <machine> <folder>|skills <machine> <folder>|start");
 } catch (e) {
   console.error((e as Error).message);
   process.exit(1);

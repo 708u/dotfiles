@@ -9,7 +9,7 @@
 #import <Carbon/Carbon.h>
 #import <Cocoa/Cocoa.h>
 
-static const CGFloat kWidth = 760, kPad = 20, kMinText = 66, kMaxText = 220, kWord = 38, kField = 44, kRow = 28, kShelf = 112;
+static const CGFloat kWidth = 760, kPad = 20, kMinText = 66, kMaxText = 220, kWord = 38, kField = 44, kRow = 28, kShelf = 112, kSkill = 260;
 static const NSInteger kRows = 7;
 // Where the running panel listens for --open.
 #define PORT CFSTR("dev.708u.quick-session")
@@ -340,9 +340,11 @@ static NSString *str(id value) {
 }
 @end
 
-// The repositories that match the search, kRows at a time.
+// The repositories that match the search or the skills that match the slash word, kRows at a time.
 @interface List : NSView
 @property(nonatomic) NSArray<NSDictionary *> *rows;
+// Shown while there are no rows.
+@property(copy) NSString *empty;
 @property(nonatomic) NSInteger at;
 @property NSInteger top;
 @property CGFloat wheel;
@@ -362,18 +364,28 @@ static NSString *str(id value) {
 - (void)drawRect:(NSRect)rect {
   (void)rect;
   NSFont *font = face(13, NSFontWeightRegular);
-  if (self.rows.count == 0) return [@"一致する repository がありません" drawAtPoint:NSMakePoint(10, 6) withAttributes:style(font, MUTED)];
+  if (self.rows.count == 0) return [self.empty drawAtPoint:NSMakePoint(10, 6) withAttributes:style(font, MUTED)];
   for (NSInteger i = self.top; i < MIN(self.top + kRows, (NSInteger)self.rows.count); i++) {
     NSRect row = NSMakeRect(0, (i - self.top) * kRow, NSWidth(self.bounds), kRow);
     if (i == self.at) {
       [EDGE setFill];
       [[NSBezierPath bezierPathWithRoundedRect:row xRadius:6 yRadius:6] fill];
     }
+    NSDictionary *name = style(font, inHerdr ? TEXT : i == self.at ? NSColor.whiteColor : INK);
+    NSString *description = self.rows[i][@"description"];
+    if (description) {
+      NSString *skill = [@"/" stringByAppendingString:self.rows[i][@"name"]];
+      // The descriptions line up, except next to a name that is too long for its column.
+      CGFloat left = MAX(kSkill, 10 + ceil([skill sizeWithAttributes:name].width) + 16);
+      [skill drawAtPoint:NSMakePoint(10, NSMinY(row) + 6) withAttributes:name];
+      [description drawInRect:NSMakeRect(left, NSMinY(row) + 6, NSWidth(row) - left - 10, 18) withAttributes:style(font, MUTED)];
+      continue;
+    }
     NSArray<NSString *> *parts = [self.rows[i][@"name"] componentsSeparatedByString:@"/"];
     NSString *owner = parts.count > 1 ? parts[parts.count - 2] : @"";
     CGFloat side = ceil([owner sizeWithAttributes:style(font, MUTED)].width);
     [owner drawAtPoint:NSMakePoint(NSMaxX(row) - 10 - side, NSMinY(row) + 6) withAttributes:style(font, MUTED)];
-    [parts.lastObject drawInRect:NSMakeRect(10, NSMinY(row) + 6, NSWidth(row) - side - 40, 18) withAttributes:style(font, inHerdr ? TEXT : i == self.at ? NSColor.whiteColor : INK)];
+    [parts.lastObject drawInRect:NSMakeRect(10, NSMinY(row) + 6, NSWidth(row) - side - 40, 18) withAttributes:name];
   }
 }
 - (void)updateTrackingAreas {
@@ -414,7 +426,9 @@ static NSString *str(id value) {
 // Only in a dialog.
 @property NSTextField *title, *hint;
 @property Word *escWord;
-@property List *list;
+@property List *list, *skillList;
+// Whether the skills are shown, and whether Esc closed them for the slash word that is being typed.
+@property BOOL suggesting, dismissed;
 @property BOOL searching, commandHeld;
 // The repository to go back to when the search is left with Esc.
 @property NSString *before;
@@ -428,6 +442,9 @@ static NSString *str(id value) {
 @property NSArray<NSDictionary *> *placeholders;
 // By machine name, "" for this computer.
 @property NSMutableDictionary<NSString *, NSArray<NSDictionary *> *> *repos;
+// By machine and folder, and the ones asked for since the panel opened.
+@property NSMutableDictionary<NSArray<NSString *> *, NSArray<NSDictionary *> *> *skills;
+@property NSMutableSet<NSArray<NSString *> *> *asked;
 @property NSString *machine, *repo;
 @property NSInteger priority;
 @property BOOL agent;
@@ -643,6 +660,109 @@ static NSString *str(id value) {
   return YES;
 }
 
+#pragma mark skills
+
+// The word that starts with a slash and ends at the insertion point.
+- (NSRange)slashWord {
+  NSRange none = NSMakeRange(NSNotFound, 0), at = self.prompt.selectedRange;
+  // A shell takes no prompt.
+  if (!self.agent || self.searching || at.length || self.prompt.hasMarkedText) return none;
+  NSString *string = self.prompt.string;
+  NSCharacterSet *space = NSCharacterSet.whitespaceAndNewlineCharacterSet;
+  NSUInteger from = at.location;
+  while (from > 0 && ![space characterIsMember:[string characterAtIndex:from - 1]]) from--;
+  BOOL ends = at.location == string.length || [space characterIsMember:[string characterAtIndex:at.location]];
+  if (!ends || from == at.location || [string characterAtIndex:from] != '/') return none;
+  return NSMakeRange(from, at.location - from);
+}
+
+// Brings the skills in line with the prompt and the repository.
+- (void)suggest {
+  NSRange word = self.slashWord;
+  NSString *path = self.path;
+  self.suggesting = NO;
+  if (word.location == NSNotFound) self.dismissed = NO;
+  if (word.location == NSNotFound || !path || self.dismissed) return;
+  [self loadSkills:@[ self.machine, path ]];
+  NSArray<NSDictionary *> *known = self.skills[@[ self.machine, path ]];
+  NSString *string = self.prompt.string;
+  BOOL first = [[string substringToIndex:word.location] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length == 0;
+  NSArray *rows = [self skillsIn:known for:[string substringWithRange:word].lowercaseString first:first];
+  if (![rows isEqual:self.skillList.rows]) {
+    self.skillList.rows = rows;
+    self.skillList.top = self.skillList.at = 0;
+  }
+  self.suggesting = !known || rows.count;
+}
+
+// The exact name comes first, then a plugin's skill by its own name, then names that start with the
+// word, then names that hold it. Later in the prompt a slash is often a path, and Claude Code runs its
+// own commands only at the start, so only skills whose name starts with the word are offered there.
+- (NSArray<NSDictionary *> *)skillsIn:(NSArray<NSDictionary *> *)known for:(NSString *)word first:(BOOL)first {
+  NSString *wanted = [word substringFromIndex:1];
+  NSArray<NSMutableArray *> *groups = @[ [NSMutableArray new], [NSMutableArray new], [NSMutableArray new], [NSMutableArray new] ];
+  for (NSDictionary *skill in known) {
+    NSString *name = [skill[@"name"] lowercaseString], *own = [name componentsSeparatedByString:@":"].lastObject;
+    BOOL starts = !wanted.length || [name hasPrefix:wanted] || [own hasPrefix:wanted];
+    if (first ? !starts && ![name containsString:wanted] : !starts || [skill[@"builtin"] boolValue]) continue;
+    [groups[[name isEqual:wanted] ? 0 : [own isEqual:wanted] ? 1 : starts ? 2 : 3] addObject:skill];
+  }
+  NSMutableArray *rows = [NSMutableArray new];
+  for (NSArray *group in groups) [rows addObjectsFromArray:group];
+  return rows;
+}
+
+// Asks once each time the panel is open; what was known before shows until the answer comes.
+- (void)loadSkills:(NSArray<NSString *> *)folder {
+  if ([self.asked containsObject:folder]) return;
+  [self.asked addObject:folder];
+  [self run:[@[ @"skills" ] arrayByAddingObjectsFromArray:folder] input:nil done:^(NSArray *list, NSString *error) {
+    BOOL waited = self.suggesting && [folder isEqual:@[ self.machine, self.path ?: @"" ]];
+    self.skills[folder] = list ?: self.skills[folder] ?: @[];
+    if (error && waited) [self showError:error];
+    else [self show];
+  }];
+}
+
+- (void)pickSkill {
+  NSRange word = self.slashWord;
+  if (word.location == NSNotFound || !self.skillList.rows.count) return;
+  // The space ends the word, which closes the list, and the arguments can follow.
+  [self.prompt insertText:[NSString stringWithFormat:@"/%@ ", self.skillList.rows[self.skillList.at][@"name"]] replacementRange:word];
+}
+
+// The keys the skills take from the prompt while they are shown.
+- (BOOL)suggestKey:(SEL)selector {
+  if (selector == @selector(moveDown:)) {
+    self.skillList.at++;
+  } else if (selector == @selector(moveUp:)) {
+    self.skillList.at--;
+  } else if (selector == @selector(insertTab:)) {
+    [self pickSkill];
+  } else if (selector == @selector(insertNewline:)) {
+    // With nothing left to fill in, Enter starts the session.
+    NSString *typed = [self.prompt.string substringWithRange:self.slashWord];
+    if (!self.skillList.rows.count || [typed isEqual:[@"/" stringByAppendingString:self.skillList.rows[self.skillList.at][@"name"]]]) return NO;
+    [self pickSkill];
+  } else if (selector == @selector(cancelOperation:)) {
+    self.dismissed = YES;
+    [self show];
+  } else {
+    return NO;
+  }
+  return YES;
+}
+
+// Gives the height the skills take below y, 0 while they are not shown.
+- (CGFloat)laySkillsAt:(NSPoint)at width:(CGFloat)width gap:(CGFloat)gap {
+  self.skillList.hidden = !self.suggesting;
+  if (!self.suggesting) return 0;
+  CGFloat height = kRow * MAX(1, MIN(kRows, (NSInteger)self.skillList.rows.count));
+  self.skillList.frame = NSMakeRect(at.x, at.y + gap, width, height);
+  self.skillList.needsDisplay = YES;
+  return gap + height;
+}
+
 #pragma mark pasted files
 
 // Puts in the files or the picture the pasteboard holds, and tells whether there was one.
@@ -778,9 +898,10 @@ static NSString *str(id value) {
   word.needsDisplay = YES;
 }
 
-// Fills in the choices and lays everything out. Only the prompt and the search change the height, and
+// Fills in the choices and lays everything out. Only the prompt and the lists change the height, and
 // the panel grows downwards: its top edge stays where it opened.
 - (void)show {
+  [self suggest];
   CGFloat y = inHerdr ? [self layDialog] : [self layPanel];
   NSRect frame = self.panel.frame;
   frame.origin.y = NSMaxY(frame) - y;
@@ -869,6 +990,7 @@ static NSString *str(id value) {
     y += kRow * kRows;
     self.list.needsDisplay = YES;
   }
+  y += [self laySkillsAt:NSMakePoint(kPad - 10, y) width:inner + 20 gap:14];
   return y + 12;
 }
 
@@ -909,7 +1031,7 @@ static NSString *str(id value) {
   // An error takes the line of the keys, so it moves nothing.
   self.errorLine.hidden = self.errorLine.stringValue.length == 0;
   self.hint.hidden = !self.errorLine.hidden;
-  self.hint.stringValue = self.searching ? @"enter: 選択する / ↑↓: 移動する / esc: 選択をやめる" : @"enter: 始めて開く / cmd+enter: 開かずに始める / ↑↓: repository / tab: machine / shift+tab: Claude Code と shell / cmd+1–3: 優先度";
+  self.hint.stringValue = self.searching ? @"enter: 選択する / ↑↓: 移動する / esc: 選択をやめる" : self.suggesting ? @"enter / tab: 入力する / ↑↓: 移動する / esc: 候補を閉じる" : @"enter: 始めて開く / cmd+enter: 開かずに始める / ↑↓: repository / tab: machine / shift+tab: Claude Code と shell / cmd+1–3: 優先度";
   self.errorLine.frame = self.hint.frame = NSMakeRect(kDialogPad - 2, y, inner + 4, 18);
   self.errorLine.toolTip = self.errorLine.stringValue;
   y += 18;
@@ -925,6 +1047,7 @@ static NSString *str(id value) {
     y += kRow * kRows;
     self.list.needsDisplay = YES;
   }
+  y += [self laySkillsAt:NSMakePoint(kDialogPad, y) width:inner gap:12];
   return y + kDialogPad;
 }
 
@@ -995,7 +1118,8 @@ static NSString *str(id value) {
     self.locating = nil;
     if (self.origin) [self locate:self.origin];
   }
-  self.searching = self.commandHeld = NO;
+  self.searching = self.commandHeld = self.dismissed = NO;
+  [self.asked removeAllObjects];
   [self dress];
   [self showError:nil];
   CGFloat height = NSHeight(self.panel.frame);
@@ -1076,9 +1200,16 @@ static NSString *str(id value) {
   [self showError:nil];
 }
 
+// The skills belong to the word at the insertion point.
+- (void)textViewDidChangeSelection:(NSNotification *)notification {
+  (void)notification;
+  if (self.suggesting) [self show];
+}
+
 // Keys an input method uses while composing never get here.
 - (BOOL)textView:(NSTextView *)view doCommandBySelector:(SEL)selector {
   (void)view;
+  if (self.suggesting && [self suggestKey:selector]) return YES;
   if (selector == @selector(insertNewline:)) {
     [self start:self.origin != nil];
   } else if (selector == @selector(insertTab:)) {
@@ -1134,6 +1265,8 @@ static NSString *str(id value) {
 
 - (void)build {
   self.repos = [NSMutableDictionary new];
+  self.skills = [NSMutableDictionary new];
+  self.asked = [NSMutableSet new];
   self.files = @[];
   self.panel = [[Panel alloc] initWithContentRect:NSMakeRect(0, 0, kWidth, 120)
                                         styleMask:NSWindowStyleMaskBorderless
@@ -1221,13 +1354,19 @@ static NSString *str(id value) {
   self.search.focusRingType = NSFocusRingTypeNone;
   self.search.delegate = self;
   self.list = [List new];
+  self.list.empty = @"一致する repository がありません";
   self.list.onMove = ^{
     [weak follow];
   };
   self.list.onPick = ^{
     [weak pickRepo];
   };
-  for (NSView *view in @[ self.title, self.hint, self.errorLine, self.search, self.list ]) [self.panel.contentView addSubview:view];
+  self.skillList = [List new];
+  self.skillList.empty = @"skill を読み込んでいます";
+  self.skillList.onPick = ^{
+    [weak pickSkill];
+  };
+  for (NSView *view in @[ self.title, self.hint, self.errorLine, self.search, self.list, self.skillList ]) [self.panel.contentView addSubview:view];
 
   [self selectDefaults];
   [self dress];
