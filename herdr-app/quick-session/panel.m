@@ -1001,7 +1001,8 @@ static NSString *skillKey(NSString *machine, NSString *path) {
 - (NSArray<NSArray<NSString *> *> *)hints {
   if (self.searching) return @[ @[ @"⏎", @"選択する" ], @[ @"↑↓", @"移動する" ], @[ @"esc", @"選択をやめる" ] ];
   if (self.suggesting) return @[ @[ @"⏎", @"入力する" ], @[ @"↑↓", @"移動する" ], @[ @"esc", @"候補を閉じる" ] ];
-  return @[ @[ @"⌘⏎", self.origin ? @"開かずに始める" : @"始めて開く" ] ];
+  NSString *stay = @"今の画面のまま起動";
+  return self.origin ? @[ @[ @"⏎", @"起動して新しい space に移動" ], @[ @"⌘⏎", stay ] ] : @[ @[ @"⏎", stay ], @[ @"⌘⏎", @"起動して Herdr に移動" ] ];
 }
 
 - (CGFloat)lay {
@@ -1011,7 +1012,7 @@ static NSString *skillKey(NSString *machine, NSString *path) {
   if (shelf) y += shelf + 12;
 
   // The text of the first choice lines up with the prompt.
-  CGFloat x = kEdge, repo = 178, machine = 130, agent = 148, start = 132, pill = 32, numbers = 44;
+  CGFloat x = kEdge, repo = 178, machine = 130, agent = 148, start = 140, pill = 32, numbers = 44;
   self.repoWord.color = self.missing ? ERROR : self.searching ? ACCENT : TEXT;
   self.repoWord.fill = self.searching ? [ACCENT colorWithAlphaComponent:0.2] : nil;
   [self put:self.repoWord text:self.repo.length ? self.repo.lastPathComponent : @"repository" frame:NSMakeRect(x, y + 2, repo, kChoice - 4)];
@@ -1021,7 +1022,7 @@ static NSString *skillKey(NSString *machine, NSString *path) {
   [self put:self.agentWord text:self.agent ? @"Claude Code" : @"shell" frame:NSMakeRect(x, y + 2, agent, kChoice - 4)];
   x = kWidth - kEdge - start;
   self.startWord.key = self.commandHeld ? @"⌘⏎" : @"⏎";
-  [self put:self.startWord text:self.shows ? @"始めて開く" : @"始める" frame:NSMakeRect(x, y, start, kChoice)];
+  [self put:self.startWord text:self.agent ? @"Claude を起動" : @"shell を起動" frame:NSMakeRect(x, y, start, kChoice)];
   x -= 8 + numbers;
   self.numbers.frame = NSMakeRect(x, y + (kChoice - 16) / 2, numbers, 16);
   x -= 4 + 3 * pill + 4;
