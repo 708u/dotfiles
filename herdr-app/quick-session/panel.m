@@ -1235,8 +1235,19 @@ static NSString *skillKey(NSString *machine, NSString *path) {
   return self.commandHeld != (self.origin != nil);
 }
 
-// The panel stays open, so that files can be fetched from other apps. The release of a key that
-// is held now goes to one of them.
+// Without the keyboard Esc no longer reaches the panel, so as a dialog of Herdr it closes with it. What
+// was typed is there the next time. The app that took the front keeps it, so nothing is hidden here.
+- (void)leave {
+  if (self.origin) [self.panel orderOut:nil];
+}
+
+- (void)appActivated:(NSNotification *)notification {
+  NSRunningApplication *front = notification.userInfo[NSWorkspaceApplicationKey];
+  if (front.processIdentifier != getpid()) [self leave];
+}
+
+// Opened from any other app the panel stays, so that files can be fetched from there. The release of a
+// key that is held now goes to that app.
 - (void)windowDidResignKey:(NSNotification *)notification {
   (void)notification;
   self.commandHeld = NO;
@@ -1451,6 +1462,13 @@ static CFDataRef asked(CFMessagePortRef port, SInt32 message, CFDataRef data, vo
     fprintf(stderr, "cannot register the hotkey: %d\n", (int)status);
     exit(1);
   }
+  [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(appActivated:) name:NSWorkspaceDidActivateApplicationNotification object:nil];
+  // For a panel that did not get the front, where a click activates nothing. While it has the front, a
+  // click outside can be on the candidates of an input method.
+  [NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown handler:^(NSEvent *event) {
+    (void)event;
+    if (!NSApp.active) [self leave];
+  }];
   CFMessagePortContext context = {0, (__bridge void *)self, NULL, NULL, NULL};
   CFMessagePortRef port = CFMessagePortCreateLocal(NULL, PORT, asked, &context, NULL);
   if (!port) {
