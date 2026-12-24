@@ -259,6 +259,23 @@ commit は、読み手が差分と message を照らし合わせて確認する�
 - 複数の対応をまとめた commit を返信で示しても、reviewer はどの差分がどの指摘への対応かを特定できない
 - 意図ごとに分かれた履歴は、後から経緯を調べる人や agent が文脈を特定しやすい
 
+### CI が不要な commit に `[ci skip]` を付ける
+
+CircleCI または GitHub Actions を使っている repository では、CI の実行回数を減らすため、CI の実行が必要な場合を除き、commit message に `[ci skip]` を付ける。本文の末尾に単独の行として記載する。`Co-Authored-By` などの trailer がある場合は、空行で区切ってその前に記載する。
+
+以下の場合は CI の実行が必要である。これらの場合は `[ci skip]` を付けない。
+
+- PR を ready for review にする前、レビューを依頼する前、または merge する前の最後の push。レビューコメントへの対応を終えた後の最後の push も含む
+- 失敗した CI の修正や、CI のジョブやワークフローの変更など、CI 上でしか確認できない内容を検証するための push
+- default branch またはデプロイのトリガーとなる branch に入る commit。直接の push や merge commit も含む
+
+扱い:
+
+- 複数の commit をまとめて push する場合、CI をスキップするかどうかは最後の commit の message で決まる。`[ci skip]` は push する最後の commit だけに付ける
+- `[ci skip]` を付けた commit を push した後に CI が必要になった場合は、次の commit に `[ci skip]` を付けずに push する。変更する内容がない場合は、`git commit --allow-empty` で空の commit を作成する。CI がスキップされている間は必須の check が pending のままになり、PR を merge できない
+- `[ci skip]` を付けて push した後は、check が開始されないため CI を待たない。CI が通ったと報告しない
+- squash merge では、PR 内の各 commit の message が merge 後の commit の message に含まれることがある。そこに `[ci skip]` が残っていると、default branch 上の CI とデプロイが実行されない。merge するときや auto-merge を有効にするときは、`gh pr merge` の `--subject` と `--body-file` で `[ci skip]` を含まない message を指定する
+
 ## コード編集
 
 ### テストコード修正時
