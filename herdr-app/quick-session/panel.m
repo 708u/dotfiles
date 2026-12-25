@@ -48,7 +48,7 @@ static NSString *str(id value) {
 
 @interface Panel : NSPanel
 @property(copy) BOOL (^onKey)(NSEvent *);
-@property(copy) void (^onCommand)(BOOL held);
+@property(copy) void (^onModifiers)(NSEventModifierFlags flags);
 @end
 
 @implementation Panel
@@ -60,7 +60,7 @@ static NSString *str(id value) {
   return (self.onKey && self.onKey(event)) || [super performKeyEquivalent:event];
 }
 - (void)sendEvent:(NSEvent *)event {
-  if (event.type == NSEventTypeFlagsChanged && self.onCommand) self.onCommand((event.modifierFlags & NSEventModifierFlagCommand) != 0);
+  if (event.type == NSEventTypeFlagsChanged && self.onModifiers) self.onModifiers(event.modifierFlags);
   [super sendEvent:event];
 }
 @end
@@ -428,7 +428,9 @@ static NSString *str(id value) {
 @property List *list, *skillList;
 // Whether the skills are shown, and whether Esc closed them for the slash word that is being typed.
 @property BOOL suggesting, dismissed;
-@property BOOL searching, commandHeld;
+@property BOOL searching;
+// Whether the modifier is held with which Enter does the other thing.
+@property BOOL otherHeld;
 // The repository to go back to when the search is left with Esc.
 @property NSString *before;
 // The machine and folder the panel was opened from in Herdr; nil when the hotkey opened it.
@@ -1002,7 +1004,7 @@ static NSString *skillKey(NSString *machine, NSString *path) {
   if (self.searching) return @[ @[ @"⏎", @"選択する" ], @[ @"↑↓", @"移動する" ], @[ @"esc", @"選択をやめる" ] ];
   if (self.suggesting) return @[ @[ @"⏎", @"入力する" ], @[ @"↑↓", @"移動する" ], @[ @"esc", @"候補を閉じる" ] ];
   NSString *stay = @"今の画面のまま起動";
-  return self.origin ? @[ @[ @"⏎", @"起動して新しい space に移動" ], @[ @"⌘⏎", stay ] ] : @[ @[ @"⏎", stay ], @[ @"⌘⏎", @"起動して Herdr に移動" ] ];
+  return self.origin ? @[ @[ @"⏎", @"起動して新しい space に移動" ], @[ self.otherKey, stay ] ] : @[ @[ @"⏎", stay ], @[ self.otherKey, @"起動して Herdr に移動" ] ];
 }
 
 - (CGFloat)lay {
@@ -1021,7 +1023,7 @@ static NSString *skillKey(NSString *machine, NSString *path) {
   x += machine;
   [self put:self.agentWord text:self.agent ? @"Claude Code" : @"shell" frame:NSMakeRect(x, y + 2, agent, kChoice - 4)];
   x = kWidth - kEdge - start;
-  self.startWord.key = self.commandHeld ? @"⌘⏎" : @"⏎";
+  self.startWord.key = self.otherHeld ? self.otherKey : @"⏎";
   [self put:self.startWord text:self.agent ? @"Claude を起動" : @"shell を起動" frame:NSMakeRect(x, y, start, kChoice)];
   x -= 8 + numbers;
   self.numbers.frame = NSMakeRect(x, y + (kChoice - 16) / 2, numbers, 16);
@@ -1102,7 +1104,7 @@ static NSString *skillKey(NSString *machine, NSString *path) {
     self.locating = nil;
     if (self.origin) [self locate:self.origin];
   }
-  self.searching = self.commandHeld = self.dismissed = NO;
+  self.searching = self.otherHeld = self.dismissed = NO;
   [self.asked removeAllObjects];
   [self showError:nil];
   CGFloat height = NSHeight(self.panel.frame);
@@ -1186,10 +1188,18 @@ static NSString *skillKey(NSString *machine, NSString *path) {
   [self open];
 }
 
-// From Herdr the new session is shown, and Command leaves it in the background; from any other app
-// it is the other way around.
+// From Herdr the new session is shown, and Control leaves it in the background; from any other app it
+// stays in the background, and Command shows it.
 - (BOOL)shows {
-  return self.commandHeld != (self.origin != nil);
+  return self.otherHeld != (self.origin != nil);
+}
+
+- (NSEventModifierFlags)otherModifier {
+  return self.origin ? NSEventModifierFlagControl : NSEventModifierFlagCommand;
+}
+
+- (NSString *)otherKey {
+  return self.origin ? @"⌃⏎" : @"⌘⏎";
 }
 
 // Without the keyboard Esc no longer reaches the panel, so opened from Herdr it closes with it. What
@@ -1207,7 +1217,7 @@ static NSString *skillKey(NSString *machine, NSString *path) {
 // key that is held now goes to that app.
 - (void)windowDidResignKey:(NSNotification *)notification {
   (void)notification;
-  self.commandHeld = NO;
+  self.otherHeld = NO;
   [self show];
 }
 
@@ -1254,9 +1264,9 @@ static NSString *skillKey(NSString *machine, NSString *path) {
   // Ctrl+V is what Claude Code pastes images with.
   BOOL paste = [key isEqual:@"v"] && (flags == NSEventModifierFlagCommand || flags == NSEventModifierFlagControl);
   if (paste && typing == self.prompt && [self paste:NSPasteboard.generalPasteboard]) return YES;
-  if (flags == (NSEventModifierFlagCommand | NSEventModifierFlagShift) && [key isEqual:@"z"]) [typing.undoManager redo];
+  if (flags == self.otherModifier && [key isEqual:@"\r"] && !typing.hasMarkedText && !self.searching) [self start:self.origin == nil];
+  else if (flags == (NSEventModifierFlagCommand | NSEventModifierFlagShift) && [key isEqual:@"z"]) [typing.undoManager redo];
   else if (flags != NSEventModifierFlagCommand) return NO;
-  else if ([key isEqual:@"\r"] && !typing.hasMarkedText && !self.searching) [self start:self.origin == nil];
   else if ([key isEqual:@"r"]) self.searching ? [self closeSearch:YES] : [self openSearch:0];
   else if ([@[ @"1", @"2", @"3" ] containsObject:key]) [self choosePriority:key.integerValue - 1];
   else if ([key isEqual:@"a"]) [typing selectAll:nil];
@@ -1328,8 +1338,8 @@ static NSString *skillKey(NSString *machine, NSString *path) {
   self.panel.onKey = ^BOOL(NSEvent *event) {
     return [weak key:event];
   };
-  self.panel.onCommand = ^(BOOL held) {
-    weak.commandHeld = held;
+  self.panel.onModifiers = ^(NSEventModifierFlags flags) {
+    weak.otherHeld = (flags & weak.otherModifier) != 0;
     [weak show];
   };
 
