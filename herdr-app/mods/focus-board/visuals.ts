@@ -6,7 +6,7 @@ import type { Visual } from "./state.js";
 import { withAlpha } from "./color.js";
 import { figureSize, viewBox } from "./svg.js";
 import { markdownOf, segments } from "./links.js";
-import { FLOW_EDGE_MAX, compareAcross, flowAcross } from "./layout.js";
+import { FLOW_EDGE_MAX, compareAcross, flowAcross, tableWidth } from "./layout.js";
 
 export type Colors = Record<string, Color>;
 
@@ -76,9 +76,11 @@ export function visual(v: Visual, { t, width, room, font, key, figure }: Look) {
         // The heading row is labels, not text to follow, so only the rows below read links.
         .children(cells.map((cell, j) => (head ? div().child(cell || " ") : rich(cell || " ", `${key}-cell-${i}-${j}`))
           .flex_1().min_w(0).when(!head && j === 0, el => el.font_semibold())));
-      return v_flex().rounded(6).border_1().border_color(t.border).overflow_hidden()
+      const table = v_flex().rounded(6).border_1().border_color(t.border).overflow_hidden()
         .child(row(v.columns, true, 0))
         .children(v.rows.map((cells, i) => row(cells, false, i + 1)));
+      const full = tableWidth(room, v.columns.length);
+      return full > room ? div().id(`table-${key}`).overflow_x_scrollbar().child(table.w(full).flex_none()) : table;
     }
     case "markdown":
       // Embedded HTML shows as text: the board is Claude's writing, not a page.

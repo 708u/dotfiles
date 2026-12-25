@@ -1,5 +1,5 @@
 // What `herdr-app check` renders: every visual and every status, so a check builds all of them. Some
-// items are near the board's limits, so the check builds the larger shapes too.
+// items are large, so the check also builds an overview of two rows and a table that scrolls sideways.
 // The check shows the waiting thread, which carries the cards, so its question box, options and the
 // composer are built too.
 import type { Board } from "./state.js";
@@ -20,6 +20,7 @@ export const SAMPLE: Board = {
       { type: "flow", nodes: ["会話", "board", "Focus panel"], edges: ["分ける", "表示する"], highlight: 2 },
       { type: "table", columns: ["部分", "役割"], rows: [["CLI", "[ops.ts](https://example.com/ops) で board を検証して書き込む"], ["mod", "board を読み込んで描画する"], ["hook", "圧縮のあとに board を渡す"]] },
       { type: "svg", source: '<svg viewBox="0 0 320 80" xmlns="http://www.w3.org/2000/svg"><rect x="2" y="16" width="120" height="48" rx="8" fill="@surface" stroke="@border"/><text x="62" y="45" text-anchor="middle" font-size="14" fill="@fg">Claude</text><path d="M124 40 H194" stroke="@accent" stroke-width="2"/><rect x="198" y="16" width="120" height="48" rx="8" fill="@surface" stroke="@accent"/><text x="258" y="45" text-anchor="middle" font-size="14" fill="@fg">Focus</text></svg>' },
+      { type: "list", items: ["論点を選ぶ", "選択肢で答える", "カードに返信する"], ordered: false },
     ],
   },
   threads: [
@@ -29,7 +30,7 @@ export const SAMPLE: Board = {
       status: "active",
       outcome: null,
       options: [], multiple: false, confirm: [], recommended: null,
-      cards: [{ id: 8, role: "idea", title: "幅の上限を CLI で検証する", note: null, visual: null }],
+      cards: [{ id: 8, role: "idea", title: "長さにも個数にも上限を設けない", note: null, visual: null }],
     },
     {
       id: "transport",
@@ -47,7 +48,7 @@ export const SAMPLE: Board = {
         { id: 4, role: "question", title: "どの terminal の board を表示するか", note: "表示中の space に複数あるとき", visual: { type: "list", items: ["focus 中の terminal", "[active な tab](https://example.com/tabs) の terminal", "rev が最大の terminal", "layout で名前を指定した file", "同じ space にある、最後に更新された board", "親の space の board", "他の machine の terminal の board", "どれも無ければ、board を始める方法を表示する"], ordered: true } },
         { id: 5, role: "risk", title: "用語が通じない", note: null, visual: { type: "terms", items: [{ term: "mod", meaning: "herdr-app の画面を構成する TypeScript のプログラム" }, { term: "label", meaning: "hc の terminal に付ける key=value。https://example.com/labels を参照" }] } },
         { id: 6, role: "fact", title: "CLI で board を更新する", note: null, visual: { type: "code", lang: "sh", text: "echo '[{\"op\":\"focus\",\"id\":\"transport\"}]' \\\n  | bun board.ts apply" } },
-        { id: 9, role: "decision", title: "visual の種類と上限", note: null, visual: { type: "table", columns: ["種類", "個数の上限", "幅の上限", "狭いときの表示", "備考"], rows: [["flow", "node 2〜7 個", "node 32、edge 24", "縦に並べる", "node が多いほど横に並べる幅が要る"], ["compare", "選択肢 2〜4、要点 1〜5", "名前 32、要点 80", "縦に並べる", "選ばれた選択肢を accent の枠で示す"], ["table", "5 列 12 行", "列名 28、cell 80", "cell の中で折り返す", "見出し行はリンクにしない"], ["list", "1〜8 項目", "項目 120", "折り返す", "番号付きにもできる"], ["code", "1〜16 行", "行 100", "横にスクロールする", "行は折り返さない"], ["markdown", "1〜48 行", "全体 2400", "折り返す", "HTML は文字のまま表示する"]] } },
+        { id: 9, role: "decision", title: "visual の種類ごとの表示", note: "狭い panel では縦に並べる。\n収まらない内容は横にスクロールする。", visual: { type: "table", columns: ["種類", "用途", "広いとき", "狭いとき", "リンク", "改行", "スクロール", "備考"], rows: [["flow", "順に通過する流れ", "横に並べる", "縦に並べる", "使えない", "使える", "しない", "node が多いほど幅が要る"], ["compare", "選択肢の比較", "横に並べる", "縦に並べる", "要点で使える", "使える", "しない", "選ばれた選択肢を accent の枠で示す"], ["code", "command や code", "そのまま", "そのまま", "使えない", "使える", "横にする", "行は折り返さない"]] } },
         { id: 10, role: "fact", title: "決まった型で表せない内容", note: null, visual: { type: "markdown", text: "## 自由な説明\n- **markdown** で書く\n- 図は `svg` で描く" } },
         { id: 7, role: "idea", title: "最新のカードを枠で強調し、それ以前のカードは区切り線で分ける", note: null, visual: null },
       ],

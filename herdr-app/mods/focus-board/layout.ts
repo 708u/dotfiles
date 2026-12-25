@@ -50,7 +50,14 @@ export function overviewOpen(saved: string | null, kind: Layout["kind"]): boolea
   return kind === "side";
 }
 
-// The width each of n visuals in the band gets: side by side they share a row, stacked each takes the row.
+// Side by side, the band's visuals run in rows of at most this many, so each keeps a readable width.
+export const OVERVIEW_PER_ROW = 3;
+export function overviewRows<T>(visuals: T[], kind: Layout["kind"]): T[][] {
+  const per = kind === "side" ? OVERVIEW_PER_ROW : 1;
+  return Array.from({ length: Math.ceil(visuals.length / per) }, (_, i) => visuals.slice(i * per, (i + 1) * per));
+}
+
+// The width each of n visuals in one row of the band gets: side by side they share it, stacked each takes it.
 export function overviewCell(inner: number, n: number, kind: Layout["kind"]): number {
   if (kind === "stacked" || n <= 1) return inner;
   return Math.max(0, (inner - OVERVIEW_GAP * (n - 1)) / n);
@@ -73,6 +80,18 @@ export const HEAD_SHARE = 0.35;
 export const HEAD_MIN = 120;
 
 export const headCap = (panel: number) => Math.max(HEAD_MIN, Math.round(panel * HEAD_SHARE));
+
+// Stacked, the unresolved topics take at most this share of the panel's height and scroll inside it, so
+// the cards and the reply field below keep their room.
+export const LIST_SHARE = 0.35;
+export const LIST_MIN = 200;
+
+export const listCap = (panel: number) => Math.max(LIST_MIN, Math.round(panel * LIST_SHARE));
+
+// A table's columns keep at least this much; one with more than fit is wider than its room and scrolls sideways.
+export const TABLE_COLUMN_MIN = 60;
+
+export const tableWidth = (room: number, columns: number) => Math.max(room, columns * TABLE_COLUMN_MIN);
 
 // How wide text is, in half-width characters: a full-width character counts 2.
 const WIDE = /[\u{1100}-\u{115f}\u{2e80}-\u{303e}\u{3041}-\u{33ff}\u{3400}-\u{4dbf}\u{4e00}-\u{9fff}\u{a000}-\u{a4cf}\u{ac00}-\u{d7a3}\u{f900}-\u{faff}\u{fe30}-\u{fe4f}\u{ff00}-\u{ff60}\u{ffe0}-\u{ffe6}]/u;

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { COMPARE_MIN, FLOW_ACROSS, HEAD_MIN, compareAcross, flowAcross, headCap, textUnits, BAND_MIN, BELOW_MIN, BODY_MIN, HANDLE_WIDTH, OVERVIEW_GAP, OVERVIEW_SHARE, bandCap, draggedHeight, SIDEBAR_MIN, SIDE_BY_SIDE, draggedWidth, layoutFor, overviewCell, overviewOpen, savedWidth, sidebarWidth } from "./layout.js";
+import { COMPARE_MIN, FLOW_ACROSS, HEAD_MIN, compareAcross, flowAcross, headCap, textUnits, BAND_MIN, BELOW_MIN, BODY_MIN, HANDLE_WIDTH, OVERVIEW_GAP, OVERVIEW_SHARE, bandCap, draggedHeight, SIDEBAR_MIN, SIDE_BY_SIDE, draggedWidth, layoutFor, overviewCell, overviewOpen, overviewRows, savedWidth, sidebarWidth, LIST_MIN, LIST_SHARE, TABLE_COLUMN_MIN, listCap, tableWidth } from "./layout.js";
 
 describe("layoutFor", () => {
   test("stacks everything below the side-by-side width", () => {
@@ -74,6 +74,32 @@ describe("overviewCell", () => {
 
   test("gives each the whole row when stacked", () => {
     expect(overviewCell(340, 3, "stacked")).toBe(340);
+  });
+});
+
+describe("overviewRows", () => {
+  test("starts a new row after three visuals side by side", () => {
+    expect(overviewRows([], "side")).toEqual([]);
+    expect(overviewRows([1, 2, 3], "side")).toEqual([[1, 2, 3]]);
+    expect(overviewRows([1, 2, 3, 4, 5], "side")).toEqual([[1, 2, 3], [4, 5]]);
+  });
+
+  test("gives each a row of its own when stacked", () => {
+    expect(overviewRows([1, 2], "stacked")).toEqual([[1], [2]]);
+  });
+});
+
+describe("listCap", () => {
+  test("is a share of the panel, but at least the minimum", () => {
+    expect(listCap(1000)).toBe(1000 * LIST_SHARE);
+    expect(listCap(300)).toBe(LIST_MIN);
+  });
+});
+
+describe("tableWidth", () => {
+  test("fills the room until the columns need more", () => {
+    expect(tableWidth(314, 5)).toBe(314);
+    expect(tableWidth(314, 10)).toBe(10 * TABLE_COLUMN_MIN);
   });
 });
 

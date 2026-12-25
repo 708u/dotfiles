@@ -15,7 +15,7 @@ import { SAMPLE, SAMPLE_SHOWN, SAMPLE_ANSWERED, SAMPLE_CONFIRM } from "./sample.
 import { livePending, pressOption } from "./choice.js";
 import type { PendingChoice } from "./choice.js";
 import { answeredThread, composeReply, replyBody, replyText, sendError } from "./reply.js";
-import { HANDLE_WIDTH, OVERVIEW_GAP, bandCap, headCap, draggedHeight, draggedWidth, layoutFor, overviewCell, overviewOpen, savedWidth, sidebarWidth } from "./layout.js";
+import { HANDLE_WIDTH, OVERVIEW_GAP, bandCap, headCap, listCap, draggedHeight, draggedWidth, layoutFor, overviewCell, overviewOpen, overviewRows, savedWidth, sidebarWidth } from "./layout.js";
 import type { Layout } from "./layout.js";
 import { cleanSeen, livePick, overviewKey, overviewUpdated, pickThread, shownThread } from "./selection.js";
 import type { ReplyTarget, SentReply } from "./reply.js";
@@ -528,7 +528,7 @@ export default class Focus extends View {
       // Beside the label, apart from the topics' marks at the start of their rows.
       .when(updated, el => el.child(div().id(`overview-updated-${kind}`).size(14).flex_none().flex().items_center().justify_center().tooltip("Updated")
         .child(div().size(6).rounded_full().bg(t.accent))))
-      .when(!open, el => el.child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.muted).child(o.text)))
+      .when(!open, el => el.child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.muted).child(o.text.replace(/\s*\n\s*/g, " "))))
       .when(open, el => el.child(div().flex_1()))
       .child(chevron);
     const band = v_flex().id(`focus-overview-${kind}`).flex_none().child(row);
@@ -536,15 +536,17 @@ export default class Focus extends View {
     const cap = bandCap(this.bandSaved[kind], height);
     const font = settings().font_family as string;
     const inner = Math.max(0, width - 28);
-    const cell = overviewCell(inner, o.visuals.length, kind);
-    const visuals = o.visuals.map((v, i) => div().min_w(0).when(kind === "side", el => el.flex_1())
-      .child(visual(v, { t, width: cell, room: cell, font, key: `overview:${i}`, figure })));
+    const visuals = overviewRows(o.visuals, kind).map((row, r) => {
+      const cell = overviewCell(inner, row.length, kind);
+      return h_flex().items_start().gap(OVERVIEW_GAP).children(row.map((v, i) => div().flex_1().min_w(0)
+        .child(visual(v, { t, width: cell, room: cell, font, key: `overview:${r}-${i}`, figure }))));
+    });
     return band
       .when(live, el => this.bandDragging(el, kind, height))
       .child(v_flex().id(`overview-body-${kind}`).max_h(Math.max(0, cap - BAND_ROW - HANDLE_WIDTH)).overflow_y_scrollbar()
         .px(14).pb(12).gap(10)
         .child(rich(o.text, "overview-text").text_size(14).text_color(t.foreground))
-        .when(visuals.length > 0, el => el.child((kind === "side" ? h_flex().items_start() : v_flex()).gap(OVERVIEW_GAP).children(visuals))))
+        .when(visuals.length > 0, el => el.child(v_flex().gap(OVERVIEW_GAP).children(visuals))))
       .child(this.bandGrip(kind, t, live));
   }
 
@@ -682,12 +684,14 @@ export default class Focus extends View {
   }
 
   // divided: a line under the list, where nothing else separates it from what follows.
-  // capped: the resolved topics scroll on their own, when nothing around the list scrolls.
+  // capped: the unresolved and the resolved topics each scroll on their own, when nothing around the list scrolls.
   threads(board: Board, shown: Thread | null, t: Colors, divided: boolean, capped: boolean) {
     const done = resolved(board);
     const selected = shown?.id ?? null;
     return v_flex().px(6).py(6).gap(1).flex_none().when(divided, el => el.border_b_1().border_color(t.border))
-      .children(unresolved(board).map(th => this.threadRow(th, th.id === selected, t)))
+      .child(v_flex().id("unresolved-list").gap(1)
+        .when(capped, el => el.max_h(listCap(this.panelHeight())).overflow_y_scrollbar())
+        .children(unresolved(board).map(th => this.threadRow(th, th.id === selected, t))))
       .when(done.length > 0, el => el.child(h_flex().id("resolved-toggle").h(26).px(8).gap(7).flex_none().items_center().rounded(7)
         .text_size(11.5).text_color(t.muted).cursor_pointer().hover(s => s.bg(t.hover))
         .on_click((_e, cx) => {

@@ -1,6 +1,6 @@
 // The board a Claude Code session keeps for the herdr-app Focus panel, and the operations that change
-// it. Text can be as long as it needs to be; the limits are on how many items a visual or the board holds,
-// and a violation names the field, the count and the limit so the session can fix it and try again.
+// it. Nothing limits how much the session writes. What is refused is what the panel can't draw or what isn't
+// safe to pass on, and the error names the field so the session can fix it and try again.
 
 export type Status = "open" | "active" | "waiting" | "done" | "dropped";
 export type Role = "fact" | "idea" | "decision" | "question" | "risk";
@@ -22,24 +22,6 @@ export interface Card { id: number; role: Role; title: string; note: string | nu
 export interface Thread { id: string; title: string; status: Status; outcome: string | null; options: string[]; multiple: boolean; confirm: string[]; recommended: string | null; cards: Card[] }
 export interface Overview { text: string; visuals: Visual[] }
 export interface Board { version: 1; title: string; rev: number; next_card: number; overview: Overview | null; threads: Thread[] }
-
-export const LIMITS = {
-  count: {
-    "wait.options": [2, 4],
-    "flow.nodes": [2, 7],
-    "compare.options": [2, 4],
-    "compare.points": [1, 5],
-    "list.items": [1, 8],
-    "terms.items": [1, 6],
-    "table.columns": [2, 5],
-    "table.rows": [1, 12],
-    "overview.visuals": [0, 3],
-  },
-  cardsPerApply: 4,
-  unresolvedThreads: 7,
-} as const;
-
-type CountKey = keyof typeof LIMITS.count;
 
 const ROLES: Role[] = ["fact", "idea", "decision", "question", "risk"];
 const STATUSES: Status[] = ["open", "active", "waiting", "done", "dropped"];
@@ -194,6 +176,10 @@ export function fromJSON(value: unknown): Board | null {
 // The panel reads the file again only when the revision changes, so it must always move forward.
 export const nextRev = (previous: number, now: number) => (now > previous ? now : previous + 1);
 
+// Line breaks as \n and tabs as spaces, since the panel refuses every other control character.
+const spaced = (text: string) => text.replace(/\r\n?/g, "\n").replace(/\t/g, "    ");
+const oneLine = (text: string) => text.replace(/\s*[\r\n\t]+\s*/g, " ").trim();
+
 class Check {
   at: string;
   errors: string[] = [];
@@ -206,7 +192,8 @@ class Check {
     this.errors.push(`${this.at}${field ? " " + field : ""}: ${message}`);
   }
 
-  text(field: string, value: unknown, { required = true, multiline = false, links = false } = {}): string | null {
+  // line: a field shown on one line or typed into the terminal, where a line break becomes a space.
+  text(field: string, value: unknown, { required = true, line = false, links = false } = {}): string | null {
     if (value === undefined || value === null || (typeof value === "string" && !value.trim())) {
       if (required) this.fail(field, value === undefined || value === null ? "必須の項目です" : "空にできません");
       return null;
@@ -215,13 +202,10 @@ class Check {
       this.fail(field, "文字列で指定してください");
       return null;
     }
-    if (!multiline && /[\r\n]/.test(value)) {
-      this.fail(field, "改行を含められません");
-      return null;
-    }
-    if (!this.plain(field, multiline ? value.replace(/\n/g, "") : value)) return null;
-    if (links) this.links(field, value);
-    return value;
+    const text = line ? oneLine(value) : spaced(value);
+    if (!this.plain(field, text)) return null;
+    if (links) this.links(field, text);
+    return text;
   }
 
   links(field: string, value: string) {
@@ -233,19 +217,18 @@ class Check {
   }
 
   plain(field: string, value: string): boolean {
-    const found = value.match(CONTROL);
+    const found = value.replace(/\n/g, "").match(CONTROL);
     if (found) this.fail(field, `制御文字 U+${found[0].charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")} を含められません`);
     return !found;
   }
 
-  list(field: string, value: unknown, limit: CountKey): unknown[] {
+  // min: the fewest items the panel can draw.
+  list(field: string, value: unknown, min = 1): unknown[] {
     if (!Array.isArray(value)) {
       this.fail(field, "配列で指定してください");
       return [];
     }
-    const [min, max] = LIMITS.count[limit];
     if (value.length < min) this.fail(field, `個数 ${value.length} が下限 ${min} を下回っています`);
-    if (value.length > max) this.fail(field, `個数 ${value.length} が上限 ${max} を超えています`);
     return value;
   }
 
@@ -277,14 +260,14 @@ function visual(check: Check, value: unknown, at = "card.visual"): Visual | null
   check.fields(at, value, VISUAL_FIELDS[type]);
   switch (type) {
     case "flow": {
-      const nodes = check.list(`${at}.nodes`, value.nodes, "flow.nodes").map((n, i) => check.text(`${at}.nodes[${i}]`, n));
+      const nodes = check.list(`${at}.nodes`, value.nodes, 2).map((n, i) => check.text(`${at}.nodes[${i}]`, n));
       const edges = Array.isArray(value.edges) ? value.edges : [];
       if (!Array.isArray(value.edges)) check.fail(`${at}.edges`, "配列で指定してください");
       else if (edges.length !== Math.max(0, nodes.length - 1)) check.fail(`${at}.edges`, `個数 ${edges.length} が nodes より 1 少ない ${Math.max(0, nodes.length - 1)} ではありません`);
       const labels = edges.map((e, i) => {
         if (typeof e !== "string") { check.fail(`${at}.edges[${i}]`, "文字列で指定してください"); return ""; }
-        check.plain(`${at}.edges[${i}]`, e);
-        return e;
+        check.plain(`${at}.edges[${i}]`, spaced(e));
+        return spaced(e);
       });
       const h = value.highlight;
       if (h !== undefined && h !== null && !(Number.isInteger(h) && (h as number) >= 0 && (h as number) < nodes.length)) {
@@ -293,13 +276,13 @@ function visual(check: Check, value: unknown, at = "card.visual"): Visual | null
       return { type, nodes, edges: labels, ...(Number.isInteger(h) ? { highlight: h as number } : {}) };
     }
     case "compare": {
-      const options = check.list(`${at}.options`, value.options, "compare.options").map((o, i) => {
+      const options = check.list(`${at}.options`, value.options).map((o, i) => {
         const where = `${at}.options[${i}]`;
         if (!isObject(o)) { check.fail(where, "オブジェクトで指定してください"); return null; }
         check.fields(where, o, ["name", "points", "chosen"]);
         return {
           name: check.text(`${where}.name`, o.name),
-          points: check.list(`${where}.points`, o.points, "compare.points").map((p, j) => check.text(`${where}.points[${j}]`, p, { links: true })),
+          points: check.list(`${where}.points`, o.points, 0).map((p, j) => check.text(`${where}.points[${j}]`, p, { links: true })),
           chosen: check.bool(`${where}.chosen`, o.chosen),
         };
       });
@@ -310,11 +293,11 @@ function visual(check: Check, value: unknown, at = "card.visual"): Visual | null
     case "list":
       return {
         type,
-        items: check.list(`${at}.items`, value.items, "list.items").map((item, i) => check.text(`${at}.items[${i}]`, item, { links: true })),
+        items: check.list(`${at}.items`, value.items).map((item, i) => check.text(`${at}.items[${i}]`, item, { links: true })),
         ordered: check.bool(`${at}.ordered`, value.ordered),
       };
     case "terms": {
-      const items = check.list(`${at}.items`, value.items, "terms.items").map((o, i) => {
+      const items = check.list(`${at}.items`, value.items).map((o, i) => {
         const where = `${at}.items[${i}]`;
         if (!isObject(o)) { check.fail(where, "オブジェクトで指定してください"); return null; }
         check.fields(where, o, ["term", "meaning"]);
@@ -329,19 +312,19 @@ function visual(check: Check, value: unknown, at = "card.visual"): Visual | null
         check.fail(`${at}.text`, typeof value.text === "string" ? "空にできません" : "必須の項目です");
         return null;
       }
-      const lines = value.text.replace(/\n+$/, "").split("\n");
+      const lines = spaced(value.text).replace(/\n+$/, "").split("\n");
       lines.forEach((line, i) => check.plain(`${at}.text の ${i + 1} 行目`, line));
       return { type, lang: typeof value.lang === "string" ? value.lang : "", text: lines.join("\n") };
     }
     case "table": {
-      const columns = check.list(`${at}.columns`, value.columns, "table.columns").map((c, i) => check.text(`${at}.columns[${i}]`, c));
-      const rows = check.list(`${at}.rows`, value.rows, "table.rows").map((row, i) => {
+      const columns = check.list(`${at}.columns`, value.columns).map((c, i) => check.text(`${at}.columns[${i}]`, c));
+      const rows = check.list(`${at}.rows`, value.rows).map((row, i) => {
         const where = `${at}.rows[${i}]`;
         if (!Array.isArray(row)) { check.fail(where, "配列で指定してください"); return []; }
         if (row.length !== columns.length) check.fail(where, `セル数 ${row.length} が columns の数 ${columns.length} と一致しません`);
         return row.map((cell, j) => {
           // A blank cell is allowed; it still may not hide a control character.
-          if (typeof cell === "string" && !cell.trim()) return check.plain(`${where}[${j}]`, cell) ? "" : null;
+          if (typeof cell === "string" && !cell.trim()) return check.plain(`${where}[${j}]`, spaced(cell)) ? "" : null;
           return check.text(`${where}[${j}]`, cell, { links: true });
         });
       });
@@ -352,8 +335,8 @@ function visual(check: Check, value: unknown, at = "card.visual"): Visual | null
         check.fail(`${at}.text`, typeof value.text === "string" ? "空にできません" : "必須の項目です");
         return null;
       }
-      const text = value.text.replace(/\n+$/, "");
-      check.plain(`${at}.text`, text.replace(/\n/g, ""));
+      const text = spaced(value.text).replace(/\n+$/, "");
+      check.plain(`${at}.text`, text);
       return { type, text };
     }
     case "svg": {
@@ -361,10 +344,11 @@ function visual(check: Check, value: unknown, at = "card.visual"): Visual | null
         check.fail(`${at}.source`, typeof value.source === "string" ? "空にできません" : "必須の項目です");
         return null;
       }
-      if (!check.plain(`${at}.source`, value.source.replace(/\n/g, ""))) return null;
-      const problem = svgProblem(value.source);
+      const source = spaced(value.source).trim();
+      if (!check.plain(`${at}.source`, source)) return null;
+      const problem = svgProblem(source);
       if (problem) check.fail(`${at}.source`, problem);
-      return { type, source: value.source.trim() };
+      return { type, source };
     }
   }
   return null;
@@ -372,14 +356,13 @@ function visual(check: Check, value: unknown, at = "card.visual"): Visual | null
 
 // Answers the panel offers as buttons on a waiting thread. Leaving them out clears the old ones.
 // An option is a label, or {label, confirm, recommended} for one whose result is heavy enough to ask
-// twice or the one the session suggests. marked is true when any option sets recommended, a bad label
-// or value included, so an error already reported doesn't also report a missing recommendation.
-function choices(check: Check, value: unknown): { options: string[]; confirm: string[]; recommended: string | null; marked: boolean } {
-  if (value === undefined || value === null) return { options: [], confirm: [], recommended: null, marked: false };
+// twice or the one the session suggests.
+function choices(check: Check, value: unknown): { options: string[]; confirm: string[]; recommended: string | null } {
+  if (value === undefined || value === null) return { options: [], confirm: [], recommended: null };
   const seen = new Set<string>();
   const confirm: string[] = [];
-  let recommended: string | null = null, picked = 0, marked = false;
-  const options = check.list("wait.options", value, "wait.options").map((option, i) => {
+  let recommended: string | null = null, picked = 0;
+  const options = check.list("wait.options", value, 0).map((option, i) => {
     const at = `wait.options[${i}]`;
     let field = at, label: unknown = option;
     if (isObject(option)) {
@@ -387,31 +370,25 @@ function choices(check: Check, value: unknown): { options: string[]; confirm: st
       field = `${at}.label`;
       label = option.label;
     }
-    const text = check.text(field, label);
+    const text = check.text(field, label, { line: true });
     if (text !== null && seen.has(text)) check.fail(field, `${JSON.stringify(text)} が重複しています`);
     seen.add(text);
     if (isObject(option) && check.bool(`${at}.confirm`, option.confirm) && text !== null) confirm.push(text);
-    if (isObject(option) && option.recommended !== undefined && option.recommended !== false) {
-      marked = true;
-      if (check.bool(`${at}.recommended`, option.recommended)) {
-        picked++;
-        recommended ??= text;
-      }
+    if (isObject(option) && check.bool(`${at}.recommended`, option.recommended)) {
+      picked++;
+      recommended ??= text;
     }
     return text;
   });
   if (picked > 1) check.fail("wait.options", `recommended を true にできる選択肢は 1 つだけです (${picked} 個あります)`);
-  return { options, confirm, recommended, marked };
+  return { options, confirm, recommended };
 }
-
-const unresolved = (t: Thread) => t.status === "open" || t.status === "active" || t.status === "waiting";
 
 // Applies every operation to a copy. The caller writes the result only when errors is empty.
 export function applyOps(input: Board, ops: unknown): { board: Board; errors: string[] } {
   if (!Array.isArray(ops)) return { board: input, errors: ["ops: 操作の JSON 配列を渡してください"] };
   const errors: string[] = ops.length ? [] : ["ops: 操作がありません"];
   let board = JSON.parse(JSON.stringify(input)) as Board;
-  let cards = 0;
   ops.forEach((op, i) => {
     const check = new Check(`ops[${i}]`);
     if (!isObject(op)) {
@@ -436,14 +413,14 @@ export function applyOps(input: Board, ops: unknown): { board: Board; errors: st
 
     switch (name) {
       case "board": {
-        const title = check.text("board.title", op.title);
+        const title = check.text("board.title", op.title, { line: true });
         apply(() => { board.title = title; });
         break;
       }
       case "thread": {
         const id = op.id;
         if (typeof id !== "string" || !ID.test(id)) check.fail("thread.id", `${JSON.stringify(id)} は ${ID.source} に一致しません (使える文字は英小文字、数字、ハイフンで、先頭にハイフンは使えません)`);
-        const title = check.text("thread.title", op.title);
+        const title = check.text("thread.title", op.title, { line: true });
         apply(() => {
           const thread = board.threads.find(t => t.id === id);
           if (thread) thread.title = title;
@@ -473,13 +450,9 @@ export function applyOps(input: Board, ops: unknown): { board: Board; errors: st
         const field = { wait: "ask", resolve: "outcome", drop: "reason" }[name];
         const thread = find("id", op.id);
         const outcome = check.text(`${name}.${field}`, op[field]);
-        const { options, confirm, recommended, marked } = name === "wait" ? choices(check, op.options) : { options: [], confirm: [], recommended: null, marked: false };
+        const { options, confirm, recommended } = name === "wait" ? choices(check, op.options) : { options: [], confirm: [], recommended: null };
         const multiple = name === "wait" && check.bool("wait.multiple", op.multiple);
         if (multiple && !options.length) check.fail("wait.multiple", "options が無いときは true にできません");
-        // A multiple that isn't a boolean is already reported, and may have meant true.
-        if (options.length && (op.multiple === undefined || op.multiple === false) && !marked) {
-          check.fail("wait.options", '推奨する選択肢を 1 つ、{"label":"...","recommended":true} の形式で指定してください (multiple が true のときは省略できます)');
-        }
         apply(() => {
           thread.status = ({ wait: "waiting", resolve: "done", drop: "dropped" } as const)[name];
           thread.outcome = outcome;
@@ -505,10 +478,9 @@ export function applyOps(input: Board, ops: unknown): { board: Board; errors: st
       case "card": {
         const thread = find("thread", op.thread);
         if (!ROLES.includes(op.role as Role)) check.fail("card.role", `${JSON.stringify(op.role)} は使えません (使える role: ${ROLES.join(", ")})`);
-        const title = check.text("card.title", op.title);
+        const title = check.text("card.title", op.title, { line: true });
         const note = check.text("card.note", op.note, { required: false, links: true });
         const shape = visual(check, op.visual);
-        cards++;
         apply(() => {
           thread.cards.push({ id: board.next_card, role: op.role as Role, title, note, visual: shape });
           board.next_card++;
@@ -518,7 +490,7 @@ export function applyOps(input: Board, ops: unknown): { board: Board; errors: st
       case "overview": {
         const text = check.text("overview.text", op.text, { links: true });
         if ("visual" in op) check.fail("overview.visual", `"visual" は使えません。配列の "visuals" で指定してください`);
-        const given = op.visuals === undefined || op.visuals === null ? [] : check.list("overview.visuals", op.visuals, "overview.visuals");
+        const given = op.visuals === undefined || op.visuals === null ? [] : check.list("overview.visuals", op.visuals, 0);
         const shapes = given.map((v, i) => {
           if (v === undefined || v === null) { check.fail(`overview.visuals[${i}]`, "オブジェクトで指定してください"); return null; }
           return visual(check, v, `overview.visuals[${i}]`);
@@ -532,13 +504,6 @@ export function applyOps(input: Board, ops: unknown): { board: Board; errors: st
     }
     errors.push(...check.errors);
   });
-  if (cards > LIMITS.cardsPerApply) {
-    errors.push(`ops: card が ${cards} 枚あります。1 回の apply で追加できる card は ${LIMITS.cardsPerApply} 枚までです`);
-  }
-  const live = board.threads.filter(unresolved).length;
-  if (live > LIMITS.unresolvedThreads) {
-    errors.push(`threads: open、active、waiting の thread が ${live} 個あり、上限 ${LIMITS.unresolvedThreads} 個を超えています。先に解決 (resolve)、見送り (drop)、統合をしてください`);
-  }
   return { board, errors };
 }
 
@@ -548,10 +513,10 @@ export function summary(board: Board, withCards: boolean): string {
   const total = board.threads.filter(t => t.status !== "dropped").length;
   const lines = [`${board.title || "(no title)"}  resolved ${done}/${total}`];
   const shapes = board.overview?.visuals.map(v => v.type) ?? [];
-  if (board.overview) lines.push(`overview: ${board.overview.text}${shapes.length ? `  [${shapes.join(", ")}]` : ""}`);
+  if (board.overview) lines.push(`overview: ${oneLine(board.overview.text)}${shapes.length ? `  [${shapes.join(", ")}]` : ""}`);
   for (const status of ORDER) {
     for (const t of board.threads.filter(t => t.status === status)) {
-      lines.push(`${t.status.padEnd(7)} ${t.id}  ${t.title}${t.outcome ? `  → ${t.outcome}` : ""}  (cards ${t.cards.length})`);
+      lines.push(`${t.status.padEnd(7)} ${t.id}  ${t.title}${t.outcome ? `  → ${oneLine(t.outcome)}` : ""}  (cards ${t.cards.length})`);
       const marks = (o: string) => [o === t.recommended && "recommended", t.confirm.includes(o) && "confirm"].filter(Boolean).join(", ");
       if (t.options.length) lines.push(`  options${t.multiple ? " (multiple)" : ""}: ${t.options.map(o => marks(o) ? `${o} (${marks(o)})` : o).join(" | ")}`);
       if (withCards) for (const c of t.cards) lines.push(`  #${c.id} ${c.role}: ${c.title}`);
