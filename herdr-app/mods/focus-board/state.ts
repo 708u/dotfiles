@@ -26,7 +26,7 @@ export interface Overview { text: string; visuals: Visual[] }
 export interface Board { title: string; rev: number; overview: Overview | null; threads: Thread[] }
 
 // NOTE: the same rule as the thread id check in the focus-board skill's ops.ts.
-export const THREAD_ID = /^[a-z0-9][a-z0-9-]{0,23}$/;
+export const THREAD_ID = /^[a-z0-9][a-z0-9-]*$/;
 // Characters a terminal could read as keys rather than text.
 // oxlint-disable-next-line no-control-regex
 export const CONTROL = /[\x00-\x1f\x7f-\x9f]/;

@@ -74,7 +74,7 @@ export const HEAD_MIN = 120;
 
 export const headCap = (panel: number) => Math.max(HEAD_MIN, Math.round(panel * HEAD_SHARE));
 
-// How wide text is in the units the board's limits count: a full-width character counts 2.
+// How wide text is, in half-width characters: a full-width character counts 2.
 const WIDE = /[\u{1100}-\u{115f}\u{2e80}-\u{303e}\u{3041}-\u{33ff}\u{3400}-\u{4dbf}\u{4e00}-\u{9fff}\u{a000}-\u{a4cf}\u{ac00}-\u{d7a3}\u{f900}-\u{faff}\u{fe30}-\u{fe4f}\u{ff00}-\u{ff60}\u{ffe0}-\u{ffe6}]/u;
 export const textUnits = (text: string) => [...text].reduce((sum, c) => sum + (WIDE.test(c) ? 2 : 1), 0);
 

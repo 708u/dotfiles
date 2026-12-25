@@ -32,10 +32,10 @@ describe("svgProblem", () => {
     expect(svgProblem('<svg viewBox="a b c d"></svg>')).toBe("no usable viewBox");
   });
 
-  test("refuses control characters other than a newline, and long sources", () => {
+  test("refuses control characters other than a newline, and takes sources of any length", () => {
     expect(svgProblem('<svg viewBox="0 0 1 1">\t</svg>')).toBe("control character");
     expect(svgProblem('<svg viewBox="0 0 1 1">\x1b</svg>')).toBe("control character");
-    expect(svgProblem(`<svg viewBox="0 0 1 1">${" ".repeat(16000)}</svg>`)).toBe("too long");
+    expect(svgProblem(`<svg viewBox="0 0 1 1">${" ".repeat(100000)}</svg>`)).toBeNull();
   });
 });
 

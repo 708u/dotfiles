@@ -23,7 +23,8 @@ describe("terminal safety", () => {
   });
 
   test("refuses a thread id that isn't a plain name", () => {
-    for (const thread of ["", "Bad", "a b", "a\x1b", "-a", "a".repeat(25)]) expect(replyText({ thread, card: null }, "x")).toBeNull();
+    for (const thread of ["", "Bad", "a b", "a\x1b", "-a"]) expect(replyText({ thread, card: null }, "x")).toBeNull();
+    expect(replyText({ thread: "a".repeat(200), card: null }, "x")).toContain(`thread=${"a".repeat(200)}]`);
   });
 
   test("names the card only when its id is a positive integer", () => {

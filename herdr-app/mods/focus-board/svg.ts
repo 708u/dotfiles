@@ -1,10 +1,9 @@
 // Free-form figures Claude draws as SVG. The board file may be written by any process, so the mod checks
 // a figure again before drawing it.
 
-// NOTE: the same rules as the svg check in the focus-board skill's ops.ts.
-export const SVG_MAX_LENGTH = 16000;
 export const SVG_MAX_HEIGHT = 560;
 
+// NOTE: the same rules as the svg check in the focus-board skill's ops.ts.
 // Anything that runs code, pulls in another document or reaches outside the figure.
 const FORBIDDEN: [RegExp, string][] = [
   [/<script/i, "<script"],
@@ -31,7 +30,6 @@ export function viewBox(source: string): ViewBox | null {
 
 // Why the figure can't be drawn, or null when it can.
 export function svgProblem(source: string): string | null {
-  if (source.length > SVG_MAX_LENGTH) return "too long";
   const trimmed = source.trim();
   if (!/^<svg\b/i.test(trimmed) || !/<\/svg>$/i.test(trimmed)) return "not an <svg> element";
   if (CONTROL_BUT_NEWLINE.test(source)) return "control character";
