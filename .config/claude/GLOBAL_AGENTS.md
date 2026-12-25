@@ -120,6 +120,10 @@ GitHub の操作には gh CLI を使う。GitHub MCP は使わない。認証は
 
 ブランチ名が作業内容とずれていたら、PRを作成する前にrenameする。push済みのブランチをPR作成後にrenameすると、旧ブランチの削除で PRが閉じられる。
 
+### PR 作成前のレビュー
+
+PR を作成する前に、PR に含める変更に対して `review-diff` skill を少なくとも 1 回実行する。
+
 ### PRのdescription
 
 `--body-file` でファイルから渡す。`--body` にヒアドキュメントを埋め込まない。
