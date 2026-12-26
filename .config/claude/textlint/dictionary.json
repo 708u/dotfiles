@@ -498,6 +498,126 @@
         { "surface_form": ["(", "（"] },
         { "surface_form": ["fingerprint", "Fingerprint"] }
       ]
+    },
+    {
+      "message": "\"温める\" は避ける語です。キャッシュや実行環境などについてなら「warmup する」「warmup 済み」に言い換えてください。",
+      "tokens": [
+        { "surface_form": ["キャッシュ", "cache", "Cache", "プレフィックス", "prefix", "コネクション", "コネクションプール", "接続", "バッファ", "サーバー", "サーバ", "インスタンス", "コンテナ", "プロセス", "ワーカー", "worker", "スレッド", "Lambda", "lambda", "関数", "環境", "サンドボックス", "sandbox", "ランタイム", "コンパイラ", "コンパイル", "JIT", "JVM", "VM", "CDN", "Redis", "MySQL", "DB", "データベース", "インデックス", "クエリ", "ページ", "アプリ", "アプリケーション", "API", "エンド", "モデル", "モジュール", "データ", "ファイル", "セッション", "プロンプト", "スナップショット", "IP", "ドメイン"] },
+        { "surface_form": " ", "_skippable": true },
+        { "pos": "名詞", "_skippable": true },
+        { "pos": "名詞", "_skippable": true },
+        { "surface_form": " ", "_skippable": true },
+        { "surface_form": ["を", "だけ", "まで"] },
+        { "surface_form": "を", "_skippable": true },
+        { "surface_form": [" ", "、"], "_skippable": true },
+        { "pos": ["名詞", "接頭詞", "副詞", "連体詞"], "_skippable": true },
+        { "surface_form": " ", "_skippable": true },
+        { "pos": ["名詞", "接頭詞", "副詞", "連体詞"], "_skippable": true },
+        { "surface_form": " ", "_skippable": true },
+        { "surface_form": ["に", "で", "と", "は", "も", "から"], "_skippable": true },
+        { "surface_form": ["に", "で", "と", "は", "も", "から"], "_skippable": true },
+        { "surface_form": " ", "_skippable": true },
+        { "pos": ["名詞", "接頭詞", "副詞", "連体詞"], "_skippable": true },
+        { "surface_form": " ", "_skippable": true },
+        { "pos": ["名詞", "接頭詞", "副詞", "連体詞"], "_skippable": true },
+        { "pos": ["名詞", "接頭詞", "副詞", "連体詞"], "_skippable": true },
+        { "surface_form": ["に", "で", "と", "は", "も", "から"], "_skippable": true },
+        { "surface_form": ["に", "で", "と", "は", "も", "から"], "_skippable": true },
+        { "surface_form": " ", "_skippable": true },
+        { "pos": "動詞", "basic_form": ["呼ぶ", "呼び出す"], "_skippable": true },
+        { "surface_form": ["て", "で"], "_skippable": true },
+        { "pos": "動詞", "basic_form": ["温める", "温まる", "暖める", "暖まる", "あたためる", "あたたまる"] }
+      ]
+    },
+    {
+      "message": "\"温める\" は避ける語です。キャッシュや実行環境などについてなら「warmup する」「warmup 済み」に言い換えてください。",
+      "tokens": [
+        { "surface_form": ["キャッシュ", "cache", "Cache", "プレフィックス", "prefix", "コネクション", "コネクションプール", "接続", "バッファ", "サーバー", "サーバ", "インスタンス", "コンテナ", "プロセス", "ワーカー", "worker", "スレッド", "Lambda", "lambda", "関数", "環境", "サンドボックス", "sandbox", "ランタイム", "コンパイラ", "コンパイル", "JIT", "JVM", "VM", "CDN", "Redis", "MySQL", "DB", "データベース", "インデックス", "クエリ", "ページ", "アプリ", "アプリケーション", "API", "エンド", "モデル", "モジュール", "データ", "ファイル", "セッション", "プロンプト", "スナップショット", "IP", "ドメイン"] },
+        { "surface_form": " ", "_skippable": true },
+        { "pos": "名詞", "_skippable": true },
+        { "pos": "名詞", "_skippable": true },
+        { "surface_form": " ", "_skippable": true },
+        { "surface_form": ["が", "は", "も"] },
+        { "surface_form": [" ", "、"], "_skippable": true },
+        { "pos": ["名詞", "接頭詞", "副詞", "連体詞"], "_skippable": true },
+        { "surface_form": " ", "_skippable": true },
+        { "pos": ["名詞", "接頭詞", "副詞", "連体詞"], "_skippable": true },
+        { "surface_form": " ", "_skippable": true },
+        { "surface_form": ["に", "で", "と", "は", "も", "から"], "_skippable": true },
+        { "surface_form": ["に", "で", "と", "は", "も", "から"], "_skippable": true },
+        { "surface_form": " ", "_skippable": true },
+        { "pos": ["名詞", "接頭詞", "副詞", "連体詞"], "_skippable": true },
+        { "surface_form": " ", "_skippable": true },
+        { "pos": ["名詞", "接頭詞", "副詞", "連体詞"], "_skippable": true },
+        { "pos": ["名詞", "接頭詞", "副詞", "連体詞"], "_skippable": true },
+        { "surface_form": ["に", "で", "と", "は", "も", "から"], "_skippable": true },
+        { "surface_form": ["に", "で", "と", "は", "も", "から"], "_skippable": true },
+        { "surface_form": " ", "_skippable": true },
+        { "pos": "動詞", "basic_form": ["呼ぶ", "呼び出す"], "_skippable": true },
+        { "surface_form": ["て", "で"], "_skippable": true },
+        { "pos": "動詞", "basic_form": ["温める", "温まる", "暖める", "暖まる", "あたためる", "あたたまる"] }
+      ]
+    },
+    {
+      "message": "\"温める\" は避ける語です。キャッシュや実行環境などについてなら「warmup する」「warmup 済み」に言い換えてください。",
+      "tokens": [
+        { "surface_form": ["キャッシュ", "cache", "Cache", "プレフィックス", "prefix", "コネクション", "コネクションプール", "接続", "バッファ", "サーバー", "サーバ", "インスタンス", "コンテナ", "プロセス", "ワーカー", "worker", "スレッド", "Lambda", "lambda", "関数", "環境", "サンドボックス", "sandbox", "ランタイム", "コンパイラ", "コンパイル", "JIT", "JVM", "VM", "CDN", "Redis", "MySQL", "DB", "データベース", "インデックス", "クエリ", "ページ", "アプリ", "アプリケーション", "API", "エンド", "モデル", "モジュール", "データ", "ファイル", "セッション", "プロンプト", "スナップショット", "IP", "ドメイン"] },
+        { "surface_form": " ", "_skippable": true },
+        { "pos": "名詞", "_skippable": true },
+        { "pos": "名詞", "_skippable": true },
+        { "surface_form": " ", "_skippable": true },
+        { "surface_form": "の" },
+        { "surface_form": " ", "_skippable": true },
+        { "pos": "動詞", "basic_form": ["温める", "温まる", "暖める", "暖まる", "あたためる", "あたたまる"] }
+      ]
+    },
+    {
+      "message": "\"温める\" は避ける語です。キャッシュや実行環境などについてなら「warmup する」「warmup 済み」に言い換えてください。",
+      "tokens": [
+        { "pos": "動詞", "basic_form": ["温める", "温まる", "暖める", "暖まる", "あたためる", "あたたまる"] },
+        { "surface_form": "た" },
+        { "surface_form": " ", "_skippable": true },
+        { "surface_form": ["キャッシュ", "cache", "Cache", "プレフィックス", "prefix", "コネクション", "コネクションプール", "接続", "バッファ", "サーバー", "サーバ", "インスタンス", "コンテナ", "プロセス", "ワーカー", "worker", "スレッド", "Lambda", "lambda", "関数", "環境", "サンドボックス", "sandbox", "ランタイム", "コンパイラ", "コンパイル", "JIT", "JVM", "VM", "CDN", "Redis", "MySQL", "DB", "データベース", "インデックス", "クエリ", "ページ", "アプリ", "アプリケーション", "API", "エンド", "モデル", "モジュール", "データ", "ファイル", "セッション", "プロンプト", "スナップショット", "IP", "ドメイン"] }
+      ]
+    },
+    {
+      "message": "\"温める\" は避ける語です。キャッシュや実行環境などについてなら「warmup する」「warmup 済み」に言い換えてください。",
+      "tokens": [
+        { "pos_detail_1": "固有名詞", "word_type": "UNKNOWN" },
+        { "surface_form": " " },
+        { "pos": "助詞", "surface_form": "を" },
+        { "surface_form": " ", "_skippable": true },
+        { "pos": "動詞", "basic_form": ["温める", "温まる", "暖める", "暖まる", "あたためる", "あたたまる"] }
+      ]
+    },
+    {
+      "message": "\"温める\" は避ける語です。キャッシュや実行環境などについてなら「warmup する」「warmup 済み」に言い換えてください。",
+      "tokens": [
+        { "pos": "動詞", "basic_form": ["温める", "温まる", "暖める", "暖まる", "あたためる", "あたたまる"] },
+        { "surface_form": "た" },
+        { "surface_form": " " },
+        { "pos_detail_1": "固有名詞", "word_type": "UNKNOWN" }
+      ]
+    },
+    {
+      "message": "\"温める\" は避ける語です。キャッシュや実行環境などについてなら「warmup する」「warmup 済み」に言い換えてください。",
+      "tokens": [
+        { "pos": "動詞", "basic_form": ["温める", "温まる", "暖める", "暖まる", "あたためる", "あたたまる"] },
+        { "surface_form": ["コマンド", "処理", "ジョブ", "スクリプト"] }
+      ]
+    },
+    {
+      "message": "\"温める\" は避ける語です。キャッシュや実行環境などについてなら「warmup する」「warmup 済み」に言い換えてください。",
+      "tokens": [
+        { "surface_form": ["起動", "再起動", "ビルド", "デプロイ", "リリース", "リクエスト", "アクセス", "fork", "走査", "初回", "バッチ"] },
+        { "surface_form": " ", "_skippable": true },
+        { "pos": "名詞", "_skippable": true },
+        { "pos": "名詞", "_skippable": true },
+        { "surface_form": ["に", "で"] },
+        { "surface_form": ["は", "も"], "_skippable": true },
+        { "surface_form": " ", "_skippable": true },
+        { "pos": "動詞", "basic_form": ["温める", "温まる", "暖める", "暖まる", "あたためる", "あたたまる"] }
+      ]
     }
   ]
 }
